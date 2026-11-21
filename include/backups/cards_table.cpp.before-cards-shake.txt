@@ -1,0 +1,2 @@
+#include "cards_table.h"
+namespace CardsTable { void begin(){} bool unlocked(){return false;} bool isActive(){return false;} void end(){} void update(){} void draw(M5Canvas&,int16_t){} void drawActive(M5Canvas&){} void getStatusLine(char* b,size_t n){if(n)b[0]=0;} void scroll(int8_t){} }
