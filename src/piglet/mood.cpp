@@ -4,8 +4,6 @@
 #include "../core/config.h"
 #include "../core/xp.h"
 #include "../core/app.h"
-#include "../cap/sniffer.h"
-#include "../cap/hc22000.h"
 #include "../ui/display.h"
 #include "../audio/sfx.h"
 #include "../storage/littlefs_ops.h"
@@ -554,7 +552,7 @@ void Mood::update() {
     updateAvatarState();
 }
 
-void Mood::draw(M5Canvas& canvas) {
+void Mood::draw(M5Canvas& canvas, int yOffset) {
     if (Avatar::isTransitioning()) return;
     {
         uint32_t talkMs = (uint32_t)Config::personality().talkIntervalSec * 1000u;
@@ -575,7 +573,7 @@ void Mood::draw(M5Canvas& canvas) {
     int bubbleH = 16;
     int pigX = Avatar::getCurrentX();
     int bubbleX = pigX + 20;
-    int bubbleY = 8;
+    int bubbleY = 8 + yOffset;
     if (bubbleX + bubbleW > 236) bubbleX = pigX - bubbleW - 4;
     if (bubbleX < 2) bubbleX = 2;
 

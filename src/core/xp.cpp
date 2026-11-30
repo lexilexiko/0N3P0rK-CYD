@@ -109,6 +109,20 @@ void XP::unlockAll() {
     persist(true);
 }
 
+void XP::resetProgress() {
+    if (!s_ready) begin();
+    s_xp = 0;
+    s_all = false;
+    auto& p = Config::personality();
+    p.zombieSkinUnlocked = false;
+    if (isSkinLocked(p.pigSkin)) p.pigSkin = 0;
+    if (isSkinLocked(p.pigSkinAlive)) p.pigSkinAlive = 0;
+    if (isSeasonLocked(p.seasonMode)) p.seasonMode = 0;
+    s_dirty = true;
+    persist(true);
+    Mood::say("LEVEL 1! XP RESET");
+}
+
 bool XP::isSkinLocked(uint8_t skin) {
     if (s_all) return false;
     if (skin == (uint8_t)PigSkin::ZOMBIE)

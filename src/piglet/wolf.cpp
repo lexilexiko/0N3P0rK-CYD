@@ -19,6 +19,7 @@ namespace Wolf {
 enum class Phase : uint8_t {
     HIDDEN = 0,
     ENTER,
+    FREEZE,
     CHASE,
     SCARE,
     LEAVE
@@ -137,10 +138,11 @@ static bool beginEnter(Actor& w, uint32_t now, bool preferOpposite) {
         w.vx = -CHASE_SPEED;
     }
     w.y = 106.0f;
-    w.phase = Phase::CHASE;
+    // Ambient visits get a readable wind-up; game spawns keep their timing.
+    w.phase = autoSpawn ? Phase::ENTER : Phase::CHASE;
     w.phaseStartMs = now;
     w.lastStepMs = now;
-    SFX::play(SFX::WOLF);
+    if (!autoSpawn) SFX::play(SFX::WOLF);
     return true;
 }
 
@@ -175,14 +177,7 @@ bool spawnSecond() {
     return false;
 }
 
-static void spitEatenLoot() {
-    uint8_t n = Storage::restoreWolfLoot();
-    if (!n) return;
-    char msg[28];
-    snprintf(msg, sizeof(msg), "WOLF GAVE %u FILE%s",
-             (unsigned)n, n == 1 ? "" : "S");
-    Display::showToast(msg, 2200);
-}
+static void spitEatenLoot() {} // No file operations in pet mode.
 
 void scareAway() {
     // Scare nearest active wolf to pig
@@ -245,7 +240,7 @@ static void updateActor(Actor& w, uint32_t now) {
     if (w.phase == Phase::HIDDEN) return;
     if (now - w.lastStepMs < 33) return;
     w.lastStepMs = now;
-    w.legPhase++;
+    if (w.phase != Phase::ENTER && w.phase != Phase::FREEZE) w.legPhase++;
 
     int playerFeet = Avatar::getCurrentX() + 14 * PX;
     int pigFeet = playerFeet;
@@ -263,7 +258,38 @@ static void updateActor(Actor& w, uint32_t now) {
     float target = (float)pigFeet;
 
     switch (w.phase) {
-        case Phase::ENTER:
+        case Phase::ENTER: {
+            const uint32_t elapsed = now - w.phaseStartMs;
+            const float dx = target - w.x;
+            w.faceRight = dx >= 0;
+            // Short steps separated by rests, using the existing pixel poses.
+            // Stop outside bite range even if the pig approaches us.
+            const bool stepping = (elapsed % 650) < 360 && fabsf(dx) > 100.0f;
+            w.vx = stepping ? (w.faceRight ? 1.2f : -1.2f) : 0.0f;
+            if (stepping) {
+                w.x += w.vx;
+                w.legPhase++;
+            }
+            w.y = 106.0f;
+            if (elapsed >= 3000 || fabsf(dx) <= 100.0f) {
+                w.phase = Phase::FREEZE;
+                w.phaseStartMs = now;
+                w.vx = 0.0f;
+                w.legPhase = 0;
+            }
+            break;
+        }
+        case Phase::FREEZE: {
+            w.vx = 0.0f;
+            w.y = 106.0f;
+            // Hold the whole pose, including the tail, before the charge.
+            if (now - w.phaseStartMs >= 850) {
+                w.phase = Phase::CHASE;
+                w.phaseStartMs = now;
+                SFX::play(SFX::WOLF);
+            }
+            break;
+        }
         case Phase::CHASE: {
             // Sitting/zombie immunity only when the TARGET is the player
             const bool pigSitting = !targetingFriend && Avatar::isSitting();

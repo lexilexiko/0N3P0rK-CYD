@@ -32,7 +32,7 @@ static void fatLine(M5Canvas& canvas, int16_t x1, int16_t y1, int16_t x2, int16_
     int err = dx - dy;
     int x = x1, y = y1;
     for (;;) {
-        if (x >= 0 && x < 240 && y >= 0 && y < 135) {
+        if (x >= 0 && x < canvas.width() && y >= 0 && y < canvas.height()) {
             canvas.fillRect(x, y, PX, PX, color);
         }
         if (x == x2 && y == y2) break;
@@ -2189,18 +2189,15 @@ static void drawTreeSlot(M5Canvas& canvas, Slot& t, int16_t yOffset) {
 }
 
 static void drawWrappedTreeSlot(M5Canvas& canvas, Slot& t, int16_t yOffset) {
-    const int16_t x = screenX(t);
-    drawWorldShift = 0;
-    drawTreeSlot(canvas, t, yOffset);
-    int16_t margin = (int16_t)(t.crownR + 12);
-    if (margin < 48) margin = 48;
-    if (x < margin) {
-        drawWorldShift = worldWidth();
-        drawTreeSlot(canvas, t, yOffset);
-    }
-    if (x > worldWidth() - margin) {
-        drawWorldShift = (int16_t)-worldWidth();
-        drawTreeSlot(canvas, t, yOffset);
+    // Use the same periodic copies as underground roots. Previously the
+    // unwrapped x test omitted a tree whose roots were already visible.
+    const int16_t width = worldWidth();
+    for (int pass=-1; pass<=1; ++pass) {
+        drawWorldShift = pass * width;
+        const int x = screenX(t);
+        // Crown, branches and palm fronds may extend well beyond the trunk.
+        if (x < -160 || x > canvas.width()+160) continue;
+        drawTreeSlot(canvas,t,yOffset);
     }
     drawWorldShift = 0;
 }
@@ -2237,8 +2234,10 @@ void draw(M5Canvas& canvas, int16_t yOffset) {
         }
     }
 
-    for (int i = 0; i < SLOT_COUNT; i++) updateSlot(slots[i]);
-    tickStompShake();
+    if (yOffset == 0) {
+        for (int i = 0; i < SLOT_COUNT; i++) updateSlot(slots[i]);
+        tickStompShake();
+    }
 
     // Decor first (behind), then berry bush, then fruit (gameplay in front)
     for (uint8_t i = 0; i < INSTANCES_PER_KIND; i++) {

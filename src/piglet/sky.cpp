@@ -1,5 +1,6 @@
 // Sky layer — gradient, moon, stars (clouds/rain remain in weather.cpp).
 #include "sky.h"
+#include "../core/live_weather.h"
 #include "weather.h"
 #include "avatar.h"
 #include "../core/config.h"
@@ -145,7 +146,7 @@ static uint16_t computeNightTarget(uint32_t now) {
     }
 
     time_t unixNow = time(nullptr);
-    if (unixNow >= 1700000000) {
+    if (LiveWeather::enabled && unixNow >= 1700000000) {
         struct tm timeinfo;
         localtime_r(&unixNow, &timeinfo);
         int mins = timeinfo.tm_hour * 60 + timeinfo.tm_min;
@@ -303,10 +304,10 @@ void drawBackdrop(M5Canvas& canvas) {
         uint16_t cB = samples[si + 1];
         int sub = ((y * 31) % 102) * 16 / 102;
         if (cA == cB) {
-            canvas.drawFastHLine(0, y, 240, skyFlash(cA));
+            canvas.drawFastHLine(0, y, canvas.width(), skyFlash(cA));
             continue;
         }
-        for (int x = 0; x < 240; x += 2) {
+        for (int x = 0; x < canvas.width(); x += 2) {
             uint8_t thr = bayer4[((y & 3) << 2) | (x & 3)];
             uint16_t c = (sub > (int)thr) ? cB : cA;
             canvas.drawFastHLine(x, y, 2, skyFlash(c));
@@ -497,7 +498,7 @@ void getHud(char* out, size_t len) {
         mins = hour * 60 + minute;
     } else {
         time_t unixNow = time(nullptr);
-        if (unixNow >= 1700000000) {
+        if (LiveWeather::enabled && unixNow >= 1700000000) {
             struct tm timeinfo;
             localtime_r(&unixNow, &timeinfo);
             hour = timeinfo.tm_hour;

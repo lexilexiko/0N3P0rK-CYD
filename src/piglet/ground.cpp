@@ -396,16 +396,16 @@ void draw(M5Canvas& canvas, bool frontLayer, const DrawCtx& ctx) {
 
     // === BACK LAYER ONLY: soil + turf carpet ===
     if (!frontLayer) {
-        canvas.fillRect(0, 104, 240, 1, dirtMid);
-        canvas.fillRect(0, 105, 240, 2, dirtDark);
-        for (int x = 0; x < 240; x += 5) {
+        canvas.fillRect(0, 104, canvas.width(), 1, dirtMid);
+        canvas.fillRect(0, 105, canvas.width(), 2, dirtDark);
+        for (int x = 0; x < canvas.width(); x += 5) {
             // Static dirt speckles (no time term → no flicker)
             uint32_t h = (uint32_t)x * 2654435761u;
             if ((h & 3) == 0) canvas.drawPixel(x, 104, dirtLite);
         }
         // Classic dense band for all seasons (winter just colder colors)
-        canvas.fillRect(0, 99, 240, 5, turf0);
-        for (int x = 0; x < 240; x += 2) {
+        canvas.fillRect(0, 99, canvas.width(), 5, turf0);
+        for (int x = 0; x < canvas.width(); x += 2) {
             uint32_t h = (uint32_t)x * 1103515245u + 12345u;  // static, not now
             if ((h & 3) != 0) canvas.drawPixel(x, 98, turf1);
             if ((h & 5) == 0) canvas.drawPixel(x + 1, 97, turf2);
@@ -418,7 +418,7 @@ void draw(M5Canvas& canvas, bool frontLayer, const DrawCtx& ctx) {
             uint16_t darkTurf = flash(isWinter ? 0x3186 : (wetGrass ? 0x2140 : 0x2A40));
             uint16_t midDark  = flash(isWinter ? 0x4A49 : 0x3A60);
             for (int x = pl; x <= pr; x++) {
-                if (x < 0 || x >= 240) continue;
+                if (x < 0 || x >= canvas.width()) continue;
                 int dist = x - feet;
                 if (dist < 0) dist = -dist;
                 int maxd = (pr - pl) / 2;
@@ -434,14 +434,14 @@ void draw(M5Canvas& canvas, bool frontLayer, const DrawCtx& ctx) {
         }
         if (isWinter) {
             // Stable frost dust (no time-based flicker)
-            for (int x = 0; x < 240; x += 4) {
+            for (int x = 0; x < canvas.width(); x += 4) {
                 uint32_t h = (uint32_t)x * 2654435761u;
                 if ((h & 7) < 3) canvas.drawPixel(x, 97, flash(0xDEFB));
                 if ((h & 15) == 0) canvas.fillRect(x, 98, 2, 1, flash(0xBDF7));
             }
         } else if (isSpring) {
             // Flower carpet on turf — little blooms (static hash, no flicker)
-            for (int x = 4; x < 236; x += 7) {
+            for (int x = 4; x < canvas.width() - 4; x += 7) {
                 uint32_t h = (uint32_t)x * 2654435761u + 0x9E37u;
                 if ((h & 7) > 4) continue;  // sparse
                 uint16_t fc = flash(FLOWER_COLS[(h >> 3) & 3]);
@@ -484,12 +484,12 @@ void draw(M5Canvas& canvas, bool frontLayer, const DrawCtx& ctx) {
     // Winter: frosty blades a bit shorter; spring: tender young shoots (+flowers)
     const int16_t heightBoost = isWinter ? 2 : (isSpring ? 3 : 4);
 
-    for (int i = 0; i < BLADE_COUNT; i++) {
+    for (int i = 0; i < (canvas.width()+STRIDE-1)/STRIDE; i++) {
         int16_t cx = i * STRIDE + s_offset;
-        if (cx < -STRIDE) cx += 240 + STRIDE;
-        if (cx >= 240) continue;
+        if (cx < -STRIDE) cx += canvas.width() + STRIDE;
+        if (cx >= canvas.width()) continue;
 
-        const Blade& b = s_blades[i];
+        const Blade& b = s_blades[i % BLADE_COUNT];
         if (isInBurnPatch(cx, now)) continue;
         // The back pass is the full grass field; marked blades get a separate
         // foreground pass so the back layer stays dense when that pass is off.

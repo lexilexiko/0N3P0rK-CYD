@@ -18,7 +18,4 @@ inline bool begin(){
  Serial.printf("SD ready: %llu MB\n",SD.cardSize()/1024/1024);
  return true;
 }
-// Loot transfer is not ported yet: never claim or move files here.
-inline uint8_t eatRandomLoot(uint8_t){return 0;}
-inline uint8_t restoreWolfLoot(){return 0;}
 }

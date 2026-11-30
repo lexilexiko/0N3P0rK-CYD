@@ -7,11 +7,22 @@
 #include "../core/xp.h"
 #include "../piglet/cards_table.h"
 #include "../piglet/props.h"
+#include "idle_clock.h"
+#include "clock_location.h"
+#include "../piglet/ant_farm.h"
 namespace PigMenu {
-enum Page { ROOT, PIG, TREES, EFFECTS, OTHER, FLORA, CODE, SCREEN };
+enum Page { ROOT, PIG, TREES, EFFECTS, OTHER, FLORA, CODE, SCREEN, LOOK, WORLD, CARE, CLOCK, RESET_XP, FARM, LOCATION, WEATHER_KEY };
 static Page page=ROOT;
-static bool deskRequested=false,connectRequested=false,filesRequested=false,taskRequested=false;
+static bool dirty=true;
+static bool deskRequested=false,connectRequested=false;
 static int offset=0, selected=0;
+struct Location { Page page; int offset, selected; };
+static Location history[8];
+static int depth=0;
+static void enter(Page next){
+ if(depth<8)history[depth++]={page,offset,selected};
+ page=next;offset=selected=0;
+}
 static String codeInput,codeStatus;
 static bool codeNumbers=false;
 static const char* codeKeys(){return codeNumbers?"1234567890":"qwertyuiopasdfghjklzxcvbnm";}
@@ -31,9 +42,6 @@ static const char* const skies[]={"AUTO","DAY","NIGHT"};
 static Item* list(int& n) {
  auto& p=Config::personality();
  static Item pig[]={
- {"CODE",nullptr,nullptr,0,0,0,CODE,nullptr},
- {"PET",nullptr,nullptr,0,0,0,-3,nullptr},
- {"FEED",nullptr,nullptr,0,0,0,-4,nullptr},
  {"SKIN",&p.pigSkin,nullptr,0,9,1,-1,skins},
  {"TUSKS",nullptr,&p.tusksEnabled,0,1,1,-1,nullptr},
  {"SEASON",&p.seasonMode,nullptr,0,8,1,-1,seasons},
@@ -42,7 +50,26 @@ static Item* list(int& n) {
  {"SCROLL",&p.scrollSpeed,nullptr,1,10,1,-1,nullptr},
  {"TREES",nullptr,nullptr,0,0,0,TREES,nullptr},
  {"EFFECTS",nullptr,nullptr,0,0,0,EFFECTS,nullptr},
- {"OTHER",nullptr,nullptr,0,0,0,OTHER,nullptr}};
+ {"OTHER",nullptr,nullptr,0,0,0,OTHER,nullptr},
+ {"CARE",nullptr,nullptr,0,0,0,CARE,nullptr}};
+ static Item look[]={
+ {"SKIN",&p.pigSkin,nullptr,0,9,1,-1,skins},
+ {"TUSKS",nullptr,&p.tusksEnabled,0,1,1,-1,nullptr},
+ {"SHOW PIG",nullptr,&SceneLayers::pig,0,1,1,-1,nullptr}};
+ static Item world[]={
+ {"SEASON",&p.seasonMode,nullptr,0,8,1,-1,seasons},
+ {"SKY",&p.skyMode,nullptr,0,2,1,-1,skies},
+ {"FIELD",nullptr,nullptr,240,1230,50,-2,nullptr},
+ {"SCROLL",&p.scrollSpeed,nullptr,1,10,1,-1,nullptr},
+ {"TREES",nullptr,nullptr,0,0,0,TREES,nullptr},
+ {"EFFECTS",nullptr,nullptr,0,0,0,EFFECTS,nullptr},
+ {"UNDERGROUND",nullptr,&SceneLayers::underground,0,1,1,-1,nullptr}};
+ static Item care[]={
+ {"PET",nullptr,nullptr,0,0,0,-3,nullptr},
+ {"FEED",nullptr,nullptr,0,0,0,-4,nullptr},
+ {"TALK SEC",&p.talkIntervalSec,nullptr,2,10,1,-1,nullptr},
+ {"CODE",nullptr,nullptr,0,0,0,CODE,nullptr},
+ {"RESET XP",nullptr,nullptr,0,0,0,RESET_XP,nullptr}};
  static Item trees[]={
  {"FLORA",nullptr,nullptr,0,0,0,FLORA,nullptr},
  {"TREES",nullptr,&SceneLayers::trees,0,1,1,-1,nullptr}};
@@ -51,7 +78,8 @@ static Item* list(int& n) {
  {"GRASS BACK",nullptr,&SceneLayers::grassBack,0,1,1,-1,nullptr},
  {"GRASS FRONT",nullptr,&SceneLayers::grassFront,0,1,1,-1,nullptr},
  {"SEASON FX",nullptr,&SceneLayers::seasonFx,0,1,1,-1,nullptr},
- {"MOOD",nullptr,&SceneLayers::mood,0,1,1,-1,nullptr}};
+ {"MOOD",nullptr,&SceneLayers::mood,0,1,1,-1,nullptr},
+ {"ANIM TEST",nullptr,&p.animTest,0,1,1,-1,nullptr}};
  static Item other[]={
  {"LIFE",nullptr,&p.freeLife,0,1,1,-1,nullptr},
  {"WOLF",nullptr,&p.wolfEnabled,0,1,1,-1,nullptr},
@@ -59,20 +87,46 @@ static Item* list(int& n) {
  {"FRIEND",nullptr,&p.friendEnabled,0,1,1,-1,nullptr},
  {"CARDS",nullptr,&p.cardsEnabled,0,1,1,-1,nullptr},
  {"SHOW PIG",nullptr,&SceneLayers::pig,0,1,1,-1,nullptr},
- {"TALK SEC",&p.talkIntervalSec,nullptr,2,10,1,-1,nullptr},
- {"UNDERGROUND",nullptr,&SceneLayers::underground,0,1,1,-1,nullptr}};
+ {"UNDERGROUND",nullptr,&SceneLayers::underground,0,1,1,-1,nullptr},
+ {"ANT FARM",nullptr,nullptr,0,0,0,FARM,nullptr},
+ {"XP INFO",nullptr,nullptr,0,0,0,-7,nullptr}};
+ static Item clock[]={
+ {"SOURCE",nullptr,nullptr,0,0,0,-13,nullptr},
+ {"API KEY",nullptr,nullptr,0,0,0,WEATHER_KEY,nullptr},
+ {"REALISM",nullptr,&LiveWeather::enabled,0,1,1,-1,nullptr},
+ {"LOCATION",nullptr,nullptr,0,0,0,LOCATION,nullptr},
+ {"UPDATE WEATHER",nullptr,nullptr,0,0,0,-12,nullptr},
+ {"OPEN CLOCK",nullptr,nullptr,0,0,0,-8,nullptr},
+ {"IDLE CLOCK",nullptr,&IdleClock::enabled,0,1,1,-1,nullptr},
+ {"IDLE MIN",&IdleClock::delayMinutes,nullptr,1,10,1,-1,nullptr},
+ {"UTC OFFSET",nullptr,nullptr,-12,14,1,-9,nullptr}};
+ static Item farm[]={
+ {"ROOTS",nullptr,&SceneLayers::underground,0,1,1,-1,nullptr}};
  static Item flora[]={
  {"FRUIT TREES",&p.fruitTreeCount,nullptr,1,3,1,-1,nullptr},
  {"DECOR TREES",&p.decorTreeCount,nullptr,1,3,1,-1,nullptr},
  {"BUSHES",&p.bushCount,nullptr,1,3,1,-1,nullptr}};
- switch(page){case PIG:n=12;return pig;case TREES:n=2;return trees;case EFFECTS:n=5;return effects;case OTHER:n=8;return other;case FLORA:n=3;return flora;default:n=0;return nullptr;}
+ switch(page){case LOOK:n=3;return look;case WORLD:n=7;return world;case FARM:n=1;return farm;case CARE:n=5;return care;case PIG:n=10;return pig;case TREES:n=2;return trees;case EFFECTS:n=6;return effects;case CLOCK:n=9;return clock;case OTHER:n=9;return other;case FLORA:n=3;return flora;default:n=0;return nullptr;}
 }
-static void open(){page=ROOT;offset=selected=0;}
+static void open(){page=ROOT;offset=selected=0;depth=0;dirty=true;}
 static void change(Item& item,int dir) {
  auto& p=Config::personality();
+ if(item.target==-13){ClockLocation::selectProvider(dir);return;}
+ if(item.target==WEATHER_KEY){ClockLocation::keyInput=ClockLocation::keys[ClockLocation::provider];ClockLocation::keyUpper=false;enter(WEATHER_KEY);return;}
+ if(item.target==-12){ClockLocation::refresh();return;}
+ if(item.target==-10){AntFarm::feed();return;}
+ if(item.target==-11){Mood::say((String("ANTS ")+AntFarm::colony+" FOOD "+AntFarm::food+" LARVAE "+AntFarm::larvae).c_str());return;}
+ if(item.toggle==&AntFarm::enabled){AntFarm::enabled=!AntFarm::enabled;AntFarm::save();return;}
+ if(item.target==-7){Mood::say((String("L")+XP::getLevel()+" XP "+XP::intoLevel()+"/"+XP::needForNext()).c_str());return;}
+ if(item.target==-8){IdleClock::requested=true;return;}
+ if(item.target==-9){IdleClock::utcOffset+=dir;if(IdleClock::utcOffset>14)IdleClock::utcOffset=-12;if(IdleClock::utcOffset< -12)IdleClock::utcOffset=14;IdleClock::save();return;}
+ if(item.toggle==&LiveWeather::enabled){LiveWeather::enabled=!LiveWeather::enabled;IdleClock::save();ClockLocation::lastAttempt=0;return;}
+ if(item.toggle==&IdleClock::enabled){IdleClock::enabled=!IdleClock::enabled;IdleClock::save();return;}
+ if(item.value==&IdleClock::delayMinutes){int v=IdleClock::delayMinutes+dir;if(v<1)v=10;if(v>10)v=1;IdleClock::delayMinutes=v;IdleClock::save();return;}
+ if(item.target==-6){deskRequested=true;return;}
  if(item.target==-3){Mood::pet();return;}
  if(item.target==-4){Mood::feed();return;}
- if(item.target>=0){page=Page(item.target);offset=selected=0;if(page==CODE){codeInput="";codeStatus="TYPE GAME CODE";codeNumbers=false;}return;}
+ if(item.target>=0){enter(Page(item.target));if(page==CODE){codeInput="";codeStatus="TYPE GAME CODE";codeNumbers=false;}return;}
  if(item.toggle){*item.toggle=!*item.toggle;if(item.toggle==&p.wolfEnabled){SceneLayers::wolf=p.wolfEnabled;if(!p.wolfEnabled)Wolf::reset();}return;}
  int v=item.target==-2?p.fieldWidth:*item.value;
  v+=dir*item.step;if(v>item.hi)v=item.lo;if(v<item.lo)v=item.hi;
@@ -82,35 +136,80 @@ static void change(Item& item,int dir) {
 }
 // Returns true only when closing the menu back to the scene.
 static bool touch(int x,int y) {
- if(y<22&&x<55){if(page==ROOT)return true;page=(page==FLORA?TREES:((page==PIG||page==SCREEN)?ROOT:PIG));offset=selected=0;return false;}
+ dirty=true;
+ if(y<22&&x<55){
+  if(page==ROOT)return true;
+  if(depth){Location prev=history[--depth];page=prev.page;offset=prev.offset;selected=prev.selected;}
+  else {page=ROOT;offset=selected=0;}
+  return false;
+ }
+ if(page==RESET_XP){
+  if(y>=108){
+   if(x>=120)XP::resetProgress();
+   if(depth){Location prev=history[--depth];page=prev.page;offset=prev.offset;selected=prev.selected;}
+   else {page=CARE;offset=selected=0;}
+  }
+  return false;
+ }
+ if(page==WEATHER_KEY){
+  const char* chars=ClockLocation::keyUpper?"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_":"abcdefghijklmnopqrstuvwxyz0123456789-_";
+  if(y>=35&&y<99){int i=((y-35)/16)*10+x/24;if(i>=0&&i<(int)strlen(chars)&&ClockLocation::keyInput.length()<128)ClockLocation::keyInput+=chars[i];}
+  else if(y>=108){if(x<60)ClockLocation::keyUpper=!ClockLocation::keyUpper;else if(x<120){if(ClockLocation::keyInput.length())ClockLocation::keyInput.remove(ClockLocation::keyInput.length()-1);}else if(x<180)ClockLocation::keyInput="";else {ClockLocation::saveKey();if(depth){Location prev=history[--depth];page=prev.page;offset=prev.offset;selected=prev.selected;}}}
+  return false;
+ }
+ if(page==LOCATION){
+  if(ClockLocation::choosing){if(y>=25&&y<103)ClockLocation::choose((y-25)/26);else if(y>=108)ClockLocation::choosing=false;}
+  else if(y>=44&&y<104){const char* keys="qwertyuiopasdfghjklzxcvbnm ,";int i=((y-44)/20)*10+x/24;if(i>=0&&i<(int)strlen(keys)&&ClockLocation::query.length()<48)ClockLocation::query+=keys[i];}
+  else if(y>=108){if(x<80)ClockLocation::query="";else if(x<160){if(ClockLocation::query.length())ClockLocation::query.remove(ClockLocation::query.length()-1);}else ClockLocation::search();}
+  return false;
+ }
  if(page==CODE){
   if(y>=44&&y<104){int i=((y-44)/20)*10+x/24;const char* k=codeKeys();if(i>=0&&i<(int)strlen(k)&&codeInput.length()<16){codeInput+=k[i];codeStatus="";}}
   else if(y>=108){if(x<80)codeNumbers=!codeNumbers;else if(x<160){if(codeInput.length())codeInput.remove(codeInput.length()-1);}else submitCode();}
   return false;
  }
- if(page==SCREEN){if(y>=24&&y<84)ScreenSettings::adjust((y-24)/20,x<120?-1:1);return false;}
+ if(page==SCREEN){if(y>=24&&y<64){int r=(y-24)/20;ScreenSettings::adjust(r,x<120?-1:1);}else if(y>=84&&y<105&&x>=0&&x<240)ScreenSettings::selectRotation(x/60);else if(y>=108){if(x<80)ScreenSettings::adjust(1,-1);else if(x<160)ScreenSettings::flip();else ScreenSettings::adjust(1,1);}return false;}
  if(page==ROOT){
-  if(y>=108){if(x<120)offset=max(0,offset-4);else offset=min(4,offset+4);return false;}
-  if(y>=24&&y<104){int i=offset+(y-24)/20;
-   if(i==0){page=SCREEN;offset=selected=0;}
-   else if(i==1){page=PIG;offset=selected=0;}
+  if(y>=24&&y<124){int i=(y-24)/20;
+   if(i==0)enter(SCREEN);
+   else if(i==1)enter(PIG);
    else if(i==2)connectRequested=true;
-   else if(i==3)filesRequested=true;
-   else if(i==4)deskRequested=true;
-   else if(i==6)taskRequested=true;
-   else if(i==5)Mood::say("MP3 NOT PORTED");
+   else if(i==3)deskRequested=true;
+   else if(i==4)enter(CLOCK);
   }return false;
  }
  int n;Item* items=list(n);
- if(y>=108){if(x<80)offset=max(0,offset-4);else if(x>=160)offset=min(max(0,n-4),offset+4);return false;}
+ if(y>=108){if(x<80)offset=max(0,offset-4);else if(x>=160)offset=min(((n-1)/4)*4,offset+4);return false;}
  if(y>=24&&y<104){int i=offset+(y-24)/20;if(i<n){selected=i;change(items[i],x<120?-1:1);if(CardsTable::isActive())return true;}}return false;
 }
 static void draw(M5Canvas& c){
+ dirty=false;
  const uint16_t bg=0x2145,panel=0x3A8A,title=0xFFE0,text=0xEF5D,dim=0x9CD3,sel=0xFDB6;
  c.fillSprite(bg);c.setTextSize(2);c.setTextDatum(lgfx::TC_DATUM);c.setTextColor(title);
- const char* titles[]={"0N3P0rK","PIG","TREES","EFFECTS","OTHER","FLORA","CODE","SCREEN"};
+ const char* titles[]={"0N3P0rK","PIG","TREES","EFFECTS","OTHER","FLORA","CODE","SCREEN","LOOK","WORLD","CARE","METEO","RESET XP","ANT FARM","LOCATION","API KEY"};
  c.drawString(titles[page],120,2);c.drawLine(10,20,230,20,title);
  c.setTextSize(1);c.setTextDatum(lgfx::TL_DATUM);c.drawString("< BACK",5,6);
+ if(page==WEATHER_KEY){
+ c.setTextColor(text);c.drawString(String(ClockLocation::providerName())+" key: "+String(ClockLocation::keyInput.length())+" chars",5,23);
+ const char* chars=ClockLocation::keyUpper?"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_":"abcdefghijklmnopqrstuvwxyz0123456789-_";
+ for(int i=0;i<(int)strlen(chars);i++){int x=(i%10)*24,y=35+(i/10)*16;c.fillRect(x+1,y,22,15,panel);char b[2]={chars[i],0};c.drawString(b,x+8,y+3);}
+ c.drawString("Aa",8,113);c.drawString("DEL",65,113);c.drawString("CLEAR",123,113);c.drawString("SAVE",187,113);
+ c.drawString("Key hidden. Back = cancel",10,127);return;
+ }
+ if(page==LOCATION){
+ c.setTextColor(text);
+ if(ClockLocation::choosing){for(int i=0;i<ClockLocation::count;i++){auto& r=ClockLocation::results[i];int y=25+i*26;c.fillRect(3,y,234,25,panel);c.drawString(r.name.substring(0,36),6,y+1);c.drawString(r.region.substring(0,36),6,y+13);}c.drawString("EDIT SEARCH",75,116);}
+ else {c.drawString(ClockLocation::query.length()?ClockLocation::query.substring(0,37):"City in Latin letters",5,23);c.drawString(ClockLocation::status.substring(0,38),5,34);const char* keys="qwertyuiopasdfghjklzxcvbnm ,";for(int i=0;i<(int)strlen(keys);i++){int x=(i%10)*24,y=44+(i/10)*20;c.fillRect(x+1,y,22,19,panel);char b[2]={keys[i],0};c.drawString(keys[i]==' '?"_":b,x+8,y+5);}c.drawString("CLEAR",8,117);c.drawString("DEL",100,117);c.drawString("FIND",187,117);}
+ return;
+ }
+ if(page==RESET_XP){
+ c.setTextColor(text);
+ c.drawString("Reset XP + level unlocks?",10,35);
+ c.drawString("Level 1 / XP 0",10,55);
+ c.drawString("Locked look -> default",10,75);
+ c.setTextColor(title);
+ c.drawString("CANCEL",25,117);c.drawString("RESET",160,117);return;
+ }
  if(page==CODE){
  c.setTextColor(text);c.drawString(codeInput.length()?codeInput:codeStatus,6,28);
  const char* k=codeKeys();
@@ -118,14 +217,16 @@ static void draw(M5Canvas& c){
  c.setTextColor(title);c.drawString(codeNumbers?"ABC":"123",12,117);c.drawString("DEL",100,117);c.drawString("OK",190,117);return;
  }
  if(page==SCREEN){
- const char* rows[]={"BRIGHTNESS","ROTATION","RESET SCREEN"};
- for(int i=0;i<3;i++){int y=24+i*20;c.fillRect(5,y-1,230,18,panel);c.setTextColor(text);c.drawString(rows[i],12,y+5);String v=i==0?String(int(ScreenSettings::brightness)*100/255)+"%":i==1?String(ScreenSettings::rotation*90)+" deg":"TAP";c.setTextDatum(lgfx::TR_DATUM);c.drawString(v,228,y+5);c.setTextDatum(lgfx::TL_DATUM);}
- c.setTextColor(dim);c.drawString("LEFT - / RIGHT +",60,100);c.drawString("Saved automatically",60,118);return;
+ const char* rows[]={"BRIGHTNESS","ROTATION"};
+ for(int i=0;i<2;i++){int y=24+i*20;c.fillRect(5,y-1,230,18,panel);c.setTextColor(text);c.drawString(rows[i],12,y+5);String v=i==0?String(int(ScreenSettings::brightness)*100/255)+"%":String(ScreenSettings::rotation*90)+" deg";c.setTextDatum(lgfx::TR_DATUM);c.drawString(v,228,y+5);c.setTextDatum(lgfx::TL_DATUM);}
+ // Four direct choices; touch uses the same rotated logical coordinates.
+ for(int r=0;r<4;r++){int x=r*60;c.fillRect(x+2,85,56,19,ScreenSettings::rotation==r?sel:panel);c.setTextColor(ScreenSettings::rotation==r?bg:text);c.setTextDatum(lgfx::TC_DATUM);c.drawString(String(r*90)+" deg",x+30,91);}
+ c.setTextDatum(lgfx::TL_DATUM);c.setTextColor(dim);c.drawString("< TURN",10,118);c.drawString("FLIP 180",94,118);c.drawString("TURN >",190,118);return;
  }
  if(page==ROOT){
- const char* rows[]={"SETTINGS","^. PIG","CONNECT","SD CARD","DESK","MP3","TASK MANAGER"};
- for(int r=0;r<4&&offset+r<7;r++){int i=offset+r,y=24+r*20;c.fillRect(5,y-1,230,18,panel);c.setTextColor(text);c.setTextSize(2);c.drawString(rows[i],12,y);c.setTextSize(1);if(i==3)c.drawString(Storage::available()?"READY":"OFF",182,y+5);else if(i==5)c.drawString("NOT PORTED",164,y+5);}
- c.setTextColor(title);c.drawString("< PREV",10,117);c.drawString("NEXT >",188,117);return;
+ const char* rows[]={"[ SCREEN ]","[ PIG ]","CONNECT","DESK","METEO"};
+ for(int i=0;i<5;i++){int y=24+i*20;c.fillRect(5,y-1,230,18,panel);c.setTextColor(text);c.setTextSize(2);c.drawString(rows[i],12,y);}
+ c.setTextSize(1);c.setTextColor(dim);return;
  }
  int n;Item* items=list(n);
  for(int r=0;r<4&&offset+r<n;r++){
@@ -133,13 +234,16 @@ static void draw(M5Canvas& c){
  c.fillRect(5,y-1,230,18,active?sel:panel);if(active)c.fillRect(5,y-1,3,18,title);
  c.setTextColor(active?bg:text);c.setTextSize(strlen(it.label)>10?1:2);c.setTextDatum(lgfx::TL_DATUM);c.drawString(it.label,12,y+ (strlen(it.label)>10?5:0));
  String value;
- if(it.target==-3||it.target==-4||it.target==-5)value="TAP";
+ if(it.target==-13)value=ClockLocation::providerName();
+ else if(it.target==WEATHER_KEY)value=ClockLocation::provider==0?"NOT NEEDED":ClockLocation::keys[ClockLocation::provider].length()?"SAVED":"SET";
+ else if(it.target==-9)value=String(IdleClock::utcOffset);
+ else if(it.target<=-3)value="OPEN";
  else if(it.target>=0)value=">";
  else if(it.toggle)value=*it.toggle?"ON":"OFF";
  else {int v=it.target==-2?Config::personality().fieldWidth:*it.value;value=it.names?String(it.names[v]):String(v);}
  c.setTextSize(1);c.setTextDatum(lgfx::TR_DATUM);c.drawString(value,228,y+5);
  }
  c.setTextDatum(lgfx::TL_DATUM);c.setTextSize(1);c.setTextColor(title);
- c.drawString("^ PREV",10,112);c.drawString("NEXT v",188,112);c.setTextColor(dim);c.drawString("LEFT - / RIGHT +",74,126);
+ c.drawString("^ PREV",10,112);c.drawString("NEXT v",188,112);c.setTextColor(dim);c.drawString(String(offset/4+1)+"/"+String((n+3)/4),112,112);c.drawString("LEFT - / RIGHT +",74,126);
 }
 }

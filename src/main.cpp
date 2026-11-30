@@ -8,14 +8,16 @@
 #include "piglet/mood.h"
 #include "piglet/trees.h"
 #include "piglet/ground.h"
+#include "piglet/sky.h"
 #include "piglet/wolf.h"
 #include "ui/display.h"
 #include "ui/pig_touch_menu.h"
 #include "core/xp.h"
 #include "modes/desk_touch.h"
 #include "ui/connect_touch.h"
-#include "ui/files_touch.h"
-#include "ui/task_monitor.h"
+#include "ui/idle_clock.h"
+#include "piglet/ant_farm.h"
+namespace LiveWeather { bool enabled=false,valid=false,southern=false; int code=0; float temperature=20; }
 LGFX lcd;
 M5Canvas scene(&lcd), topBar(&lcd), bottomBar(&lcd), frame(&lcd);
 uint32_t lastFrame=0;
@@ -30,6 +32,8 @@ void stopTouchControl() {
  previousTouch=TouchAction::None;
  lastTapDirection=TouchAction::None;
 }
+void releaseSceneForNetwork(){scene.deleteSprite();topBar.deleteSprite();bottomBar.deleteSprite();frame.deleteSprite();}
+void restoreSceneAfterNetwork(){scene.setColorDepth(16);if(!scene.createSprite(240,105)||!topBar.createSprite(240,16)||!bottomBar.createSprite(240,14)||!frame.createSprite(240,135)){Serial.println("Scene restore failed");ESP.restart();}}
 void drawMenu() { PigMenu::draw(frame); }
 void handleTouch() {
  int32_t x=0, y=0;
@@ -37,6 +41,8 @@ void handleTouch() {
  bool down=lcd.getTouch(&x,&y);
  bool pressed=down&&!touchWasDown;
  touchWasDown=down;
+ if(down)IdleClock::input();
+ if(IdleClock::active){if(pressed){IdleClock::active=false;waitTouchRelease=true;}return;}
  if(waitTouchRelease) {
   if(!down) waitTouchRelease=false;
   return;
@@ -44,14 +50,6 @@ void handleTouch() {
  // Coordinates use the same logical 240x135 frame as the scene.
  int ux=down ? x*240/lcd.width() : -1;
  int uy=down ? y*135/lcd.height() : -1;
- if(TaskMonitor::active){
-  if(pressed){if(TaskMonitor::touch(ux,uy)){menuOpen=true;PigMenu::open();}waitTouchRelease=true;}
-  return;
- }
- if(FilesTouch::active){
-  if(pressed){if(FilesTouch::touch(ux,uy))menuOpen=true;waitTouchRelease=true;}
-  return;
- }
  if(ConnectTouch::active){
   if(pressed){if(ConnectTouch::touch(ux,uy))menuOpen=true;waitTouchRelease=true;}
   return;
@@ -63,8 +61,6 @@ void handleTouch() {
  if(menuOpen) {
   if(pressed) {
    if(PigMenu::touch(ux,uy)) menuOpen=false;
-   if(PigMenu::taskRequested){PigMenu::taskRequested=false;stopTouchControl();TaskMonitor::open();menuOpen=false;}
-   if(PigMenu::filesRequested){PigMenu::filesRequested=false;stopTouchControl();FilesTouch::open();menuOpen=false;}
    if(PigMenu::connectRequested){PigMenu::connectRequested=false;stopTouchControl();ConnectTouch::open();menuOpen=false;}
    if(PigMenu::deskRequested){PigMenu::deskRequested=false;stopTouchControl();if(DeskTouch::start())menuOpen=false;else Mood::say("DESK MEMORY ERROR");}
    waitTouchRelease=true;
@@ -175,9 +171,16 @@ void drawBars() {
 
 
     char sky[22];
-    Avatar::getSkyHud(sky, sizeof(sky));
+    time_t hudNow=time(nullptr);
+    if(hudNow>1700000000){struct tm local;localtime_r(&hudNow,&local);strftime(sky,sizeof(sky),"%H:%M:%S",&local);}
+    else snprintf(sky,sizeof(sky),"--:--:--");
     topBar.setTextDatum(lgfx::TC_DATUM);
-    topBar.drawString(sky, DISPLAY_W / 2, 4);
+    if(!IdleClock::active){
+     topBar.setTextColor(uint16_t(0));
+     for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)if(dx||dy)topBar.drawString(sky, DISPLAY_W / 2+dx, 4+dy);
+     topBar.setTextColor(uint16_t(0xFFFF));topBar.drawString(sky, DISPLAY_W / 2, 4);
+    }
+    topBar.setTextColor(COLOR_FG);
     topBar.setTextDatum(lgfx::TL_DATUM);
 
  drawApple(178,appleOn,stemOn);
@@ -199,14 +202,12 @@ void drawBars() {
  bottomBar.fillSprite(dirt);bottomBar.fillRect(0,0,240,2,fringe);
  if(SceneLayers::underground) {
  Ground::drawUndergroundRoots(bottomBar,0x6240,fringe);
- if(SceneLayers::trees) Trees::drawUnderground(bottomBar,fringe,0x6240);
+ if(SceneLayers::trees) {
+ Trees::drawUnderground(bottomBar,fringe,0x6240);
+
  }
- bottomBar.fillRect(2,3,236,10,dirt);
- bottomBar.setTextSize(1);bottomBar.setTextDatum(lgfx::TL_DATUM);bottomBar.setTextColor(0xFFFF);
- char xpText[40];snprintf(xpText,sizeof(xpText),"L%u  XP %lu/%lu",unsigned(XP::getLevel()),(unsigned long)XP::intoLevel(),(unsigned long)XP::needForNext());
- bottomBar.drawString(xpText,3,3);
- bottomBar.drawRect(159,4,78,7,0xFFFF);
- bottomBar.fillRect(160,5,76*XP::intoLevel()/XP::needForNext(),5,0xFFE0);
+ }
+ // Ant farm removed from the scene.
 }
 void setup(){
  Serial.begin(115200);
@@ -220,20 +221,23 @@ void setup(){
  topBar.setColorDepth(16); bottomBar.setColorDepth(16); frame.setColorDepth(8);
  if(!topBar.createSprite(240,16)||!bottomBar.createSprite(240,14)||!frame.createSprite(240,135)||!scene.createSprite(240,105)){Serial.println("Scene allocation failed");while(true)delay(1000);}
  SceneLayers::init();Weather::init();SeasonalFx::init();Wolf::init();Avatar::init();Mood::init();XP::begin();
+ IdleClock::begin();ClockLocation::begin();AntFarm::begin();
  Serial.println("Original pig scene ready");
 }
 void loop(){
  uint32_t now=millis();if(now-lastFrame<50){delay(1);return;}lastFrame=now;
  XP::tick();
  handleTouch();
- if(ScreenSettings::changed)ScreenSettings::apply(lcd,true);
- if(TaskMonitor::active){
-  if(TaskMonitor::update(frame))frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);
-  return;
- }
- if(FilesTouch::active){
-  if(FilesTouch::update(frame))frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);
-  return;
+ IdleClock::update();
+ ClockLocation::updateWeather();
+ ScreenSettings::updateNightBrightness(lcd,Sky::isNight());
+ if(IdleClock::requested){IdleClock::requested=false;menuOpen=false;stopTouchControl();IdleClock::open();}
+ if(!menuOpen&&!ConnectTouch::active&&!DeskTouch::active&&!CardsTable::isActive()&&!touchWasDown&&!IdleClock::active&&IdleClock::enabled&&now-IdleClock::lastInput>=uint32_t(IdleClock::delayMinutes)*60000){stopTouchControl();IdleClock::open();}
+ // Clock is an overlay on the original living scene, not a separate mascot screen.
+ if(ScreenSettings::changed){
+  stopTouchControl();
+  waitTouchRelease=true; // Ignore the finger until released after rotating.
+  ScreenSettings::apply(lcd,true);PigMenu::dirty=true;
  }
  if(ConnectTouch::active){
   if(ConnectTouch::update(frame))frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);
@@ -244,12 +248,38 @@ void loop(){
   return;
  }
  if(menuOpen) {
+  if(!PigMenu::dirty)return;
   drawMenu();
   frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,
                        lcd.width()/240.0f,lcd.height()/135.0f);
   return;
  }
- Weather::update();SeasonalFx::update();Wolf::update();Mood::update();Mood::onIdle();
+
+ // CLOCK shares autonomous life by day, rests at local night, and stays speechless.
+ static bool clockResting=false, wasSittingBeforeClock=false;
+ if(IdleClock::active){
+  if(!clockResting){wasSittingBeforeClock=Avatar::isSitting();clockResting=true;}
+  time_t clockNow=time(nullptr);
+  struct tm localClock={};
+  bool clockNight=false;
+  if(clockNow>1700000000){localtime_r(&clockNow,&localClock);clockNight=localClock.tm_hour<7||localClock.tm_hour>=23;}
+  Avatar::setDigging(false);
+  if(clockNight){
+   Avatar::playerWalkHold(0);
+   Avatar::setSitting(true);
+   Avatar::setManualWalk(false);
+  }else if(Avatar::isSitting()){
+   Avatar::setSitting(false);
+  }
+ }else if(clockResting){
+  Avatar::setSitting(wasSittingBeforeClock);
+  clockResting=false;
+ }
+ Weather::update();SeasonalFx::update();
+ if(!IdleClock::active)Wolf::update();
+ Mood::update();Mood::onIdle();
+ // No duplicate full-size grass outside the scaled scene.
+ frame.fillRect(0,16,240,105,Sky::topColor());
  // The original sky/grass redraw only the upper scene. Clear the entire
  // sprite first so feet, sitting poses and particles cannot leave trails.
  scene.fillSprite(COLOR_BG);
@@ -258,23 +288,66 @@ void loop(){
  if(SceneLayers::wolf) Wolf::draw(scene);
  if(SceneLayers::weather) {Weather::drawBirds(scene,COLOR_FG);Weather::draw(scene,COLOR_FG,COLOR_BG);}
  if(SceneLayers::seasonFx) SeasonalFx::draw(scene);
- if(SceneLayers::mood) Mood::draw(scene);
+
  }else{
  topBar.setTextSize(1);
  }
  drawBars();
  topBar.pushSprite(&frame,0,0);
  scene.pushSprite(&frame,0,16);
+ if(SceneLayers::mood&&!CardsTable::isActive()&&!IdleClock::active){Mood::draw(frame,16);}
+ topBar.pushSprite(&frame,0,0);
+ // Underground and UI retain their original speed and size.
  bottomBar.pushSprite(&frame,0,121);
- // Pure horizontal translation: no zoom pulse. Wrap the narrow exposed
- // edge with the opposite edge of this same frame, never an old frame.
- float dx=0;
- if(Display::isShaking()&&!CardsTable::isActive()){
-  float amp=Display::getShakeIntensity()*Display::getShakeDecay();
-  dx=((millis()/25)%2 ? 1.0f : -1.0f)*amp;
+ // Real local date and the selected city's measured weather; UI never scales with scene.
+ if(!IdleClock::active&&!CardsTable::isActive()){
+  char date[16]="--.--.----";
+  time_t nowDate=time(nullptr);
+  if(nowDate>1700000000){struct tm local;localtime_r(&nowDate,&local);strftime(date,sizeof(date),"%d.%m.%Y",&local);}
+  IdleClock::outlined(frame,date,32,126);
+  String weather="-- C";
+  if(LiveWeather::valid){
+   int code=LiveWeather::code;
+   const char* kind=code>=95?"ST":((code>=71&&code<=77)||code==85||code==86)?"SN":code>=51?"RN":code>=45?"FG":code>=1?"CL":"SU";
+   weather=String(LiveWeather::temperature,1)+"C "+kind;
+   if(!ClockLocation::fetchOK)weather+="*";
+  }
+  IdleClock::outlined(frame,weather,205,126);
+ }
+ // Transparent centred label, lower on the screen, with a thin outline.
+ IdleClock::outlined(frame,String("L")+XP::getLevel()+" XP "+XP::intoLevel(),120,126);
+ frame.setTextDatum(lgfx::TL_DATUM);
+ if(IdleClock::active){
+  IdleClock::draw(frame);
+  IdleClock::outlined(frame,String(LiveWeather::enabled?"REAL ":"GAME ")+Weather::getSeasonName(),120,60);
+  IdleClock::outlined(frame,ClockLocation::saved.name.isEmpty()?String("Choose LOCATION"):ClockLocation::saved.name.substring(0,30),120,30);
+  String conditions=ClockLocation::weatherStatus;
+  if(LiveWeather::valid){
+   int code=LiveWeather::code;
+   const char* sky=code>=95?"Storm":(code>=71&&code<=77)||code==85||code==86?"Snow":code>=51?"Rain":code>=45?"Fog":code>=1?"Cloudy":"Clear";
+   conditions=String(LiveWeather::temperature,1)+" C  "+sky;
+  }
+  IdleClock::outlined(frame,conditions.substring(0,36),120,40);
+  IdleClock::outlined(frame,ClockLocation::weatherDetail().substring(0,39),120,50);
+  frame.setTextDatum(lgfx::TL_DATUM);
+ }
+
+
+ // Random two-axis impact: fresh direction each frame, then soft decay.
+ // Clock and card table stay steady. No old-frame trails or black gaps.
+ float dx=0,dy=0;
+ if(Display::isShaking()&&!CardsTable::isActive()&&!IdleClock::active){
+  float decay=Display::getShakeDecay();
+  float amp=Display::getShakeIntensity()*decay;
+  dx=(int32_t(esp_random()%2001)-1000)*amp/1000.0f;
+  dy=(int32_t(esp_random()%2001)-1000)*amp/1000.0f;
  }
  float sx=lcd.width()/240.0f,sy=lcd.height()/135.0f;
- frame.pushRotateZoom(&lcd,(120+dx)*sx,67.5f*sy,0,sx,sy);
- if(dx>0)frame.pushRotateZoom(&lcd,(120+dx-240)*sx,67.5f*sy,0,sx,sy);
- else if(dx<0)frame.pushRotateZoom(&lcd,(120+dx+240)*sx,67.5f*sy,0,sx,sy);
+ frame.pushRotateZoom(&lcd,(120+dx)*sx,(67.5f+dy)*sy,0,sx,sy);
+ // Fill only exposed strips from this very same complete frame.
+ int wrapX=dx>0?-240:dx<0?240:0;
+ int wrapY=dy>0?-135:dy<0?135:0;
+ if(wrapX)frame.pushRotateZoom(&lcd,(120+dx+wrapX)*sx,(67.5f+dy)*sy,0,sx,sy);
+ if(wrapY)frame.pushRotateZoom(&lcd,(120+dx)*sx,(67.5f+dy+wrapY)*sy,0,sx,sy);
+ if(wrapX&&wrapY)frame.pushRotateZoom(&lcd,(120+dx+wrapX)*sx,(67.5f+dy+wrapY)*sy,0,sx,sy);
 }

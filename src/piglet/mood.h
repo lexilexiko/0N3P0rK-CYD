@@ -8,7 +8,7 @@ class Mood {
 public:
     static void init();
     static void update();
-    static void draw(M5Canvas& canvas);
+    static void draw(M5Canvas& canvas, int yOffset = 0);
     static void saveMood();
 
     static void feed();

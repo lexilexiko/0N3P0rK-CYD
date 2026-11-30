@@ -32,6 +32,7 @@ public:
     static bool desertUnlocked();
     static bool allUnlocked();
     static void unlockAll();
+    static void resetProgress();
     static bool isSkinLocked(uint8_t skin);
     static bool isSeasonLocked(uint8_t seasonMode);
 };

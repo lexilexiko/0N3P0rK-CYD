@@ -1,3 +1,5 @@
+#include "../core/live_weather.h"
+#include <time.h>
 // Weather effects module - clouds, rain, thunder, wind
 // Mood-tied weather system ported from Sirloin
 
@@ -468,6 +470,11 @@ void setMoodLevel(int momentum) {
 }
 
 static bool seasonIsWinter() { return activeSeason == Season::WINTER; }
+static bool snowPrecipitation(){
+ if(LiveWeather::enabled && LiveWeather::valid){int c=LiveWeather::code;return (c>=71&&c<=77)||c==85||c==86;}
+ return seasonIsWinter();
+}
+
 static bool seasonIsSpring() { return activeSeason == Season::SPRING; }
 static bool seasonIsSummer() { return activeSeason == Season::SUMMER; }
 static bool seasonIsAutumn() { return activeSeason == Season::AUTUMN; }
@@ -504,6 +511,7 @@ const char* getSeasonShort() {
 }
 
 uint32_t secondsUntilSeasonChange() {
+    if(LiveWeather::enabled)return 0;
     uint8_t mode = Config::personality().seasonMode;
     if (mode != (uint8_t)SeasonMode::AUTO) return 0;
     if (seasonStartedMs == 0) return SEASON_CYCLE_MS / 1000u;
@@ -525,6 +533,16 @@ static void setActiveSeason(Season s, uint32_t now, bool toast) {
 }
 
 static void updateSeasonCycle(uint32_t now) {
+    if(LiveWeather::enabled){
+        time_t t=time(nullptr);if(t>1700000000){struct tm dt;localtime_r(&t,&dt);int m=dt.tm_mon;
+        int season=((m+10)%12)/3;if(LiveWeather::southern)season=(season+2)%4;
+        // Calendar is the baseline; actual cold/snow can bring winter early.
+        if(LiveWeather::valid){int c=LiveWeather::code;
+            bool snow=(c>=71&&c<=77)||c==85||c==86;
+            if(snow||LiveWeather::temperature<=0)season=3;
+        }
+        setActiveSeason(static_cast<Season>(season),now,false);}return;
+    }
     uint8_t mode = Config::personality().seasonMode;
     if (mode >= SEASON_MODE_COUNT) mode = 0;
 
@@ -586,10 +604,10 @@ static void updateSeasonCycle(uint32_t now) {
 
 void setRaining(bool active) {
     if (active && !rainActive) {
-        int n = (seasonIsWinter() || seasonIsRetro()) ? SNOW_FLAKE_COUNT : RAIN_DROP_COUNT;
+        int n = (snowPrecipitation() || seasonIsRetro()) ? SNOW_FLAKE_COUNT : RAIN_DROP_COUNT;
         for (int i = 0; i < n; i++) {
             rainDrops[i].x = (float)random(0, DISPLAY_W);
-            if (seasonIsWinter() || seasonIsRetro()) {
+            if (snowPrecipitation() || seasonIsRetro()) {
                 rainDrops[i].speed = random(1, 3);
                 rainDrops[i].len = (uint8_t)random(1, 3);  // 1=tiny, 2=small cross / pixel size
                 // Spread full height so first frame already snows from the bar
@@ -731,6 +749,14 @@ static Phase pickNextPhase(Phase cur) {
 }
 
 static void updateWeatherCycle(uint32_t now) {
+    static bool wasLive=false;
+    if(LiveWeather::enabled){wasLive=true;
+        if(LiveWeather::valid){int c=LiveWeather::code;Phase target=c>=95?Phase::STORM:c>=51?Phase::RAIN:c>=1?Phase::CLOUDY:Phase::CLEAR;
+        static bool previousSnow=false;bool snow=snowPrecipitation();if(snow!=previousSnow){setRaining(false);previousSnow=snow;phaseStartMs=0;}
+        if(target!=weatherPhase||phaseStartMs==0)applyPhase(target,now);}return;
+    }
+    if(wasLive){wasLive=false;phaseStartMs=0;}
+
     if (phaseStartMs == 0) {
         // First boot: start clear, then natural cycle
         applyPhase(Phase::CLEAR, now);
@@ -851,13 +877,13 @@ static void updateClouds(uint32_t now) {
 
 static void updateRain(uint32_t now) {
     // Snow / retro pixels tick a bit slower for soft fall
-    uint16_t tickMs = (seasonIsWinter() || seasonIsRetro()) ? 36 : RAIN_SPEED_MS;
+    uint16_t tickMs = (snowPrecipitation() || seasonIsRetro()) ? 36 : RAIN_SPEED_MS;
     if (now - lastRainUpdate < tickMs) return;
     lastRainUpdate = now;
 
     float horizontalDrift = 0.0f;
     if (Avatar::isGrassMoving()) {
-        if (seasonIsWinter() || seasonIsRetro()) {
+        if (snowPrecipitation() || seasonIsRetro()) {
             // Soft parallax only — old formula used grassSpeed ms and turned
             // fast SCROLL SPD into a full blizzard while walking
             horizontalDrift = Avatar::isGrassDirectionRight() ? -0.7f : 0.7f;
@@ -876,15 +902,15 @@ static void updateRain(uint32_t now) {
             }
         }
     }
-    if (seasonIsWinter() || seasonIsRetro()) {
+    if (snowPrecipitation() || seasonIsRetro()) {
         // Gentle flutter, not storm
         horizontalDrift += (float)(random(0, 3) - 1) * 0.25f;
     }
 
-    int n = (seasonIsWinter() || seasonIsRetro()) ? SNOW_FLAKE_COUNT : RAIN_DROP_COUNT;
+    int n = (snowPrecipitation() || seasonIsRetro()) ? SNOW_FLAKE_COUNT : RAIN_DROP_COUNT;
     for (int i = 0; i < n; i++) {
         float fall = (float)rainDrops[i].speed;
-        if (seasonIsWinter() || seasonIsRetro()) fall = 0.5f + (float)rainDrops[i].speed * 0.55f;
+        if (snowPrecipitation() || seasonIsRetro()) fall = 0.5f + (float)rainDrops[i].speed * 0.55f;
         rainDrops[i].y += fall;
         rainDrops[i].x += horizontalDrift;
 
@@ -893,10 +919,10 @@ static void updateRain(uint32_t now) {
 
         if (rainDrops[i].y >= 103.0f) {
             // Winter/retro: re-enter from the very top of the scene (under top bar)
-            rainDrops[i].y = (seasonIsWinter() || seasonIsRetro()) ? (float)random(0, 8)
+            rainDrops[i].y = (snowPrecipitation() || seasonIsRetro()) ? (float)random(0, 8)
                                               : (float)random(8, 24);
             rainDrops[i].x = (float)random(0, DISPLAY_W);
-            if (seasonIsWinter() || seasonIsRetro()) {
+            if (snowPrecipitation() || seasonIsRetro()) {
                 rainDrops[i].speed = random(1, 3);
                 rainDrops[i].len = (uint8_t)random(1, 3);
             } else if (seasonIsSummer()) {
@@ -1062,7 +1088,7 @@ bool isRaining() {
 
 bool isSnowing() {
     if (activeSeason == Season::DESERT) return false;
-    return rainActive && seasonIsWinter();
+    return rainActive && snowPrecipitation();
 }
 
 bool isStorming() {
@@ -1134,8 +1160,8 @@ void drawClouds(M5Canvas& canvas, uint16_t colorFG, int16_t yOffset) {
                 drawPixelPuff(canvas, x + r / 2, cy + 1, 1, CLOUD_RIM);
             };
             puff(cx);
-            if (cx - r < 20) puff(cx + 320);
-            else if (cx + r > 220) puff(cx - 320);
+            if (cx - r < 20) puff(cx + 240);
+            else if (cx + r > 220) puff(cx - 240);
         }
     }
 }
@@ -1280,7 +1306,7 @@ void draw(M5Canvas& canvas, uint16_t colorFG, uint16_t colorBG) {
                 if (ry + 6 < 104)
                     canvas.fillRect(rx + ((i & 1) ? 3 : -3), ry + 6, 2, 2, PX_LO);
             }
-        } else if (seasonIsWinter()) {
+        } else if (snowPrecipitation()) {
             // Fat-pixel snowflakes (3px blocks, not 1px dust)
             for (int i = 0; i < SNOW_FLAKE_COUNT; i++) {
                 int16_t rx = (int16_t)rainDrops[i].x;

@@ -81,7 +81,6 @@ struct PersonalityConfig {
     uint8_t talkIntervalSec = 5;
     bool fruitTreesAmbient = true;
     bool freeLife = true;  // pig walks/jumps/hides even during functions
-    bool wolfEatLoot = true;  // bite at 0 hearts stashes loot; hit/Am-off returns it
     // Cardputer RGB LED (WS2812)
     bool ledEnabled = true;
     uint8_t ledBright = 40;   // 0..100
