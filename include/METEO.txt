@@ -1,7 +1,0 @@
-METEO: SOURCE selects Open-Meteo / WeatherAPI / OpenWeather / Yandex. Selection and keys persist.
-LOCATION selects the same coordinates for all providers. API KEY opens a masked on-device editor; Aa changes case, SAVE stores the key, BACK cancels. Open-Meteo needs no key.
-Free accounts: https://www.weatherapi.com/signup.aspx ; https://home.openweathermap.org/users/sign_up (Current Weather, NOT One Call subscription); https://yandex.ru/pogoda/b2b/smarthome (personal non-commercial use). Provider terms and limits may change.
-UPDATE WEATHER forces refresh. Other providers refresh every 15 minutes, Yandex every 2 hours. No silent fallback to another source. Switching source clears old data. Errors are displayed, never replaced with invented temperature.
-Yandex does not supply city timezone in this query: use the existing correct city timezone or UTC OFFSET. Its data timestamp is server time.
-Keys remain on device in Preferences, not in source exports; do not share keys. Existing HTTPS behavior uses setInsecure (encrypted but certificate not verified).
-Without personal keys, the three keyed services cannot be live-tested. No accuracy guarantee; compare the same city, time and air temperature, not feels-like.

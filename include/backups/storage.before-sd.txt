@@ -1,3 +1,0 @@
-#pragma once
-#include <Arduino.h>
-namespace Storage { constexpr const char* DIR_TALK="/talk"; inline bool available(){return false;} inline bool ensureDir(const char*){return false;} inline uint8_t eatRandomLoot(uint8_t){return 0;} inline uint8_t restoreWolfLoot(){return 0;} }
