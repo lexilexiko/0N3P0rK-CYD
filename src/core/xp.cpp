@@ -202,7 +202,7 @@ void XP::addXP(uint16_t amount) {
     uint8_t before = getLevel();
     uint32_t cap = xpToReach(XP_MAX_LEVEL);
     if (s_xp >= cap) return;
-    uint32_t next = s_xp + amount;
+    uint32_t next = s_xp + (uint32_t)amount * 5u;  // Faster progression; existing saves stay intact.
     if (next > cap) next = cap;
     s_xp = next;
     s_dirty = true;

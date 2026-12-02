@@ -1073,7 +1073,7 @@ void Avatar::sniff() {
 }
 
 void Avatar::cuteJump() {
-    if (isControlLocked() || jumpActive || attackHopActive) return;
+    if (isControlLocked() || jumpActive || attackHopActive || spinActive || perkUpActive) return;
     // Crouch → spring (higher hop). SFX on takeoff after crouch is handled in draw.
     s_sitting = false;
     s_digging = false;
@@ -1156,7 +1156,11 @@ bool Avatar::isAttackHopping() {
 }
 
 void Avatar::perkUp() {
-    if (attackHopActive || spinActive) return;  // Don't interrupt bigger animations
+    if (isControlLocked() || attackHopActive || spinActive || jumpActive ||
+        perkUpActive || flinchActive || pawScratchActive || transitioning ||
+        s_sitting || s_playDead || s_hiding || s_digging ||
+        s_sitBlend != 0 || s_deadBlend != 0) return;
+    // A life reaction, independent of the removed network tools.
     perkUpActive = true;
     perkUpStart = millis();
 }
@@ -1395,12 +1399,19 @@ void Avatar::draw(M5Canvas& canvas) {
 
     // Autonomous hops also work while strolling; never override a manual pose.
     static uint32_t nextLifeHop = 0;
+    static uint8_t lifeHopCycle = 0;
     if (!nextLifeHop) nextLifeHop = now + random(4000, 8500);
     if ((int32_t)(now - nextLifeHop) >= 0) {
         if (!s_sitting && !s_playDead && !s_hiding && !s_digging &&
-            !attackHopActive && !jumpActive && !isControlLocked() &&
+            !attackHopActive && !jumpActive && !spinActive && !perkUpActive &&
+            !flinchActive && !pawScratchActive && !transitioning &&
+            s_sitBlend == 0 && s_deadBlend == 0 && !isControlLocked() &&
             (!s_manualWalk || s_strollDir != 0)) {
-            cuteJump();
+            // Every third spontaneous hop uses the original ears-up bounce.
+            // No XP or saved progress is changed by either animation.
+            if (lifeHopCycle == 0) perkUp();
+            else cuteJump();
+            lifeHopCycle = (lifeHopCycle + 1) % 3;
         }
         nextLifeHop = now + random(4500, 10500);
     }
@@ -1423,7 +1434,7 @@ void Avatar::draw(M5Canvas& canvas) {
 
     // === ORGANIC RANDOM BEHAVIORS (OnePork idle) ===
     if (!s_strollDir && !transitioning && !grassMoving && !pendingGrassStart &&
-        !attackHopActive &&
+        !attackHopActive && !perkUpActive && !spinActive &&
         !s_sitting && !s_playDead && s_sitBlend < 32 && s_deadBlend < 32 &&
         !s_manualWalk) {
 

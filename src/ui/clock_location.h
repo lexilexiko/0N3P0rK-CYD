@@ -1,5 +1,6 @@
 #pragma once
 #include <HTTPClient.h>
+#include "ui_language.h"
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 void releaseSceneForNetwork();
@@ -13,6 +14,10 @@ static bool choosing=false;
 static bool searched=false;
 static String weatherCity, weatherStatus="Choose LOCATION for weather";
 static float temperature=0;
+struct ForecastDay {String date; float low=0, high=0; int code=0;};
+static ForecastDay forecastDays[2];
+static bool forecastValid=false;
+static String skyLabel(int c){return UiLanguage::text(c>=95?"Storm":((c>=71&&c<=77)||c==85||c==86)?"Snow":c>=51?"Rain":c>=45?"Fog":c>=1?"Cloudy":"Clear");}
 static uint32_t lastAttempt=0,lastSuccess=0;
 static volatile bool fetching=false,ready=false;
 static int fetchedCode=0,fetchedOffset=0;
@@ -27,7 +32,7 @@ static const char* providerName(){const char* n[]={"Open-Meteo","WeatherAPI","Op
 static void selectProvider(int dir){
  provider=(provider+4+dir)%4;
  Preferences p;p.begin("pig-place",false);p.putUChar("provider",provider);p.end();
- LiveWeather::valid=false;fetchOK=false;dataTime="";lastAttempt=lastSuccess=0;weatherStatus=String(providerName())+" selected";
+ forecastValid=false;LiveWeather::valid=false;fetchOK=false;dataTime="";lastAttempt=lastSuccess=0;weatherStatus=String(providerName())+" selected";
 }
 static void saveKey(){keys[provider]=keyInput;Preferences p;p.begin("pig-place",false);p.putString((String("key")+provider).c_str(),keyInput);p.end();lastAttempt=0;weatherStatus="Key saved";}
 static void epochTime(time_t stamp,int offset){struct tm tm;stamp+=offset;gmtime_r(&stamp,&tm);char b[24];strftime(b,sizeof(b),"%Y-%m-%dT%H:%M",&tm);fetchedTime=b;}
@@ -44,11 +49,11 @@ static void fetchWeather(void*){
  HTTPClient http;http.setConnectTimeout(6000);http.setTimeout(6000);http.useHTTP10(true);
  String coords="latitude="+String(taskLat,5)+"&longitude="+String(taskLon,5);
  String url;
- if(provider==0)url="https://api.open-meteo.com/v1/forecast?"+coords+"&current=temperature_2m,weather_code&timezone=auto&forecast_days=1";
+ if(provider==0)url="https://api.open-meteo.com/v1/forecast?"+coords+"&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=3";
  if(provider==1)url="https://api.weatherapi.com/v1/current.json?key="+keys[1]+"&q="+String(taskLat,5)+","+String(taskLon,5)+"&aqi=no";
  if(provider==2)url="https://api.openweathermap.org/data/2.5/weather?lat="+String(taskLat,5)+"&lon="+String(taskLon,5)+"&units=metric&appid="+keys[2];
  if(provider==3)url="https://api.weather.yandex.ru/graphql/query";
- fetchOK=false;fetchError="Weather connection failed";
+ fetchOK=false;forecastValid=false;fetchError="Weather connection failed";
  if(http.begin(client,url)){
  int response;
  if(provider==3){
@@ -58,7 +63,7 @@ static void fetchWeather(void*){
  }else response=http.GET();
  if(response==200){
   JsonDocument filter;
-  if(provider==0){filter["current"]["time"]=true;filter["current"]["temperature_2m"]=true;filter["current"]["weather_code"]=true;filter["utc_offset_seconds"]=true;}
+  if(provider==0){filter["current"]["time"]=true;filter["current"]["temperature_2m"]=true;filter["current"]["weather_code"]=true;filter["utc_offset_seconds"]=true;filter["daily"]=true;}
   if(provider==1){filter["current"]["temp_c"]=true;filter["current"]["condition"]["code"]=true;filter["current"]["last_updated_epoch"]=true;filter["location"]["localtime"]=true;filter["location"]["localtime_epoch"]=true;}
   if(provider==2){filter["main"]["temp"]=true;filter["weather"][0]["id"]=true;filter["timezone"]=true;filter["dt"]=true;}
   if(provider==3){filter["data"]["serverTime"]=true;filter["data"]["weatherByPoint"]["now"]=true;filter["errors"]=true;}
@@ -66,6 +71,13 @@ static void fetchWeather(void*){
   if(!deserializeJson(doc,http.getStream(),DeserializationOption::Filter(filter))){
    if(provider==0&&!doc["current"]["weather_code"].isNull()&&!doc["current"]["temperature_2m"].isNull()){
     fetchedTime=doc["current"]["time"].as<String>();fetchedCode=doc["current"]["weather_code"];fetchedTemperature=doc["current"]["temperature_2m"];fetchedOffset=doc["utc_offset_seconds"];fetchOK=true;
+    if(doc["daily"]["time"].size()>=3){
+     forecastValid=true;
+     for(int i=0;i<2;i++){auto& d=forecastDays[i];int j=i+1;
+      if(doc["daily"]["temperature_2m_min"][j].isNull()||doc["daily"]["temperature_2m_max"][j].isNull()||doc["daily"]["weather_code"][j].isNull()){forecastValid=false;break;}
+      d.date=doc["daily"]["time"][j].as<String>();d.low=doc["daily"]["temperature_2m_min"][j];d.high=doc["daily"]["temperature_2m_max"][j];d.code=doc["daily"]["weather_code"][j];
+     }
+    }
    }
    if(provider==1&&!doc["current"]["temp_c"].isNull()&&!doc["current"]["condition"]["code"].isNull()){
     fetchedTemperature=doc["current"]["temp_c"];fetchedCode=waCode(doc["current"]["condition"]["code"]);
@@ -137,14 +149,14 @@ static void choose(int i){if(i<0||i>=count)return;saved=results[i];Preferences p
 static void search(){
  count=0;choosing=false;searched=true;
  if(WiFi.status()!=WL_CONNECTED){status="Connect Wi-Fi in CONNECT";return;}
- if(query.length()<2){status="Enter at least 2 letters";return;}
+ if(query.length()<(PigNews::language?4:2)){status="Enter at least 2 letters";return;}
  String encoded;const char* hex="0123456789ABCDEF";for(size_t i=0;i<query.length();i++){uint8_t ch=query[i];if(isalnum(ch))encoded+=char(ch);else{encoded+='%';encoded+=hex[ch>>4];encoded+=hex[ch&15];}}
  releaseSceneForNetwork();
  struct Restore {~Restore(){restoreSceneAfterNetwork();}} restore;
  WiFiClientSecure client;client.setInsecure();client.setHandshakeTimeout(12);HTTPClient http;http.setConnectTimeout(10000);http.setTimeout(12000);
- if(!http.begin(client,"https://geocoding-api.open-meteo.com/v1/search?count=3&language=en&name="+encoded)){status="Search unavailable. Retry";return;}
+ if(!http.begin(client,String("https://geocoding-api.open-meteo.com/v1/search?count=3&language=")+(PigNews::language?"ru":"en")+"&name="+encoded)){status="Search unavailable. Retry";return;}
  http.useHTTP10(true);http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
- int code=http.GET();if(code<0){http.end();client.stop();delay(50);http.begin(client,"https://geocoding-api.open-meteo.com/v1/search?count=3&language=en&name="+encoded);http.useHTTP10(true);code=http.GET();}if(code!=200){http.end();status=code<0?String("Wi-Fi/TLS: ")+HTTPClient::errorToString(code):String("Server error ")+code;return;}
+ int code=http.GET();if(code<0){http.end();client.stop();delay(50);http.begin(client,String("https://geocoding-api.open-meteo.com/v1/search?count=3&language=")+(PigNews::language?"ru":"en")+"&name="+encoded);http.useHTTP10(true);code=http.GET();}if(code!=200){http.end();status=code<0?String("Wi-Fi/TLS: ")+HTTPClient::errorToString(code):String("Server error ")+code;return;}
  JsonDocument filter;for(const char* key:{"name","country_code","admin1","timezone","latitude","longitude"})filter["results"][0][key]=true;
  JsonDocument doc;auto err=deserializeJson(doc,http.getStream(),DeserializationOption::Filter(filter));http.end();if(err){status="Invalid reply. Try again";return;}
  for(JsonObject v:doc["results"].as<JsonArray>()){if(count==3)break;auto& r=results[count++];r.name=v["name"].as<String>();r.region=v["country_code"].as<String>()+" "+v["admin1"].as<String>();r.zone=v["timezone"].as<String>();r.lat=v["latitude"].as<float>();r.lon=v["longitude"].as<float>();}

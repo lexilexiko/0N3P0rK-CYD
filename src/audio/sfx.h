@@ -89,6 +89,8 @@ enum Event {
 
 // Initialize audio system (call once at startup)
 void init();
+uint8_t volume();
+void setVolume(uint8_t percent);
 
 // Queue a sound event (callback-safe, ring buffer)
 // Safe to call from WiFi promiscuous callback, BLE callback, anywhere

@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <stdint.h>
+#include <Preferences.h>
 #include "../storage/littlefs_ops.h"
 
 constexpr int8_t RADIO_RSSI_NO_LIMIT = INT8_MIN;
@@ -89,4 +90,4 @@ struct PersonalityConfig {
 };
 
 
-class Config { public: static PersonalityConfig& personality(){static PersonalityConfig p;return p;} static bool isSDAvailable(){return Storage::available();} static void becomeZombie(){auto& p=personality();p.pigSkinAlive=p.pigSkin;p.pigSkin=3;} static void cureZombie(){personality().pigSkin=personality().pigSkinAlive;} };
+class Config { public: static PersonalityConfig& personality(){static PersonalityConfig p;return p;} static void loadLook(){Preferences n;n.begin("pig-look",true);auto& p=personality();p.pigSkin=n.getUChar("skin",0);if(p.pigSkin>=PIG_SKIN_COUNT)p.pigSkin=0;p.pigSkinAlive=p.pigSkin;p.seasonMode=n.getUChar("season",0);if(p.seasonMode>=SEASON_MODE_COUNT)p.seasonMode=0;n.end();} static void saveLook(){Preferences n;n.begin("pig-look",false);n.putUChar("skin",personality().pigSkin);n.putUChar("season",personality().seasonMode);n.end();} static bool isSDAvailable(){return Storage::available();} static void becomeZombie(){auto& p=personality();p.pigSkinAlive=p.pigSkin;p.pigSkin=3;} static void cureZombie(){personality().pigSkin=personality().pigSkinAlive;} };

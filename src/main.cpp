@@ -33,7 +33,7 @@ void stopTouchControl() {
  lastTapDirection=TouchAction::None;
 }
 void releaseSceneForNetwork(){scene.deleteSprite();topBar.deleteSprite();bottomBar.deleteSprite();frame.deleteSprite();}
-void restoreSceneAfterNetwork(){scene.setColorDepth(16);if(!scene.createSprite(240,105)||!topBar.createSprite(240,16)||!bottomBar.createSprite(240,14)||!frame.createSprite(240,135)){Serial.println("Scene restore failed");ESP.restart();}}
+void restoreSceneAfterNetwork(){scene.setColorDepth(8);if(!scene.createSprite(240,105)||!topBar.createSprite(240,16)||!bottomBar.createSprite(240,14)||!frame.createSprite(240,135)){Serial.println("Scene restore failed");ESP.restart();}}
 void drawMenu() { PigMenu::draw(frame); }
 void handleTouch() {
  int32_t x=0, y=0;
@@ -42,7 +42,10 @@ void handleTouch() {
  bool pressed=down&&!touchWasDown;
  touchWasDown=down;
  if(down)IdleClock::input();
- if(IdleClock::active){if(pressed){IdleClock::active=false;waitTouchRelease=true;}return;}
+ if(PigAlarm::page){if(pressed&&!waitTouchRelease){PigAlarm::touch(x*240/lcd.width(),y*135/lcd.height());waitTouchRelease=true;}if(!down)waitTouchRelease=false;return;}
+ if(PigRadio::page){if(pressed&&!waitTouchRelease){PigRadio::touch(x*240/lcd.width(),y*135/lcd.height());waitTouchRelease=true;}if(!down)waitTouchRelease=false;return;}
+ if(IdleClock::calendar){if(pressed&&!waitTouchRelease){IdleClock::calendarTouch(x*240/lcd.width(),y*135/lcd.height());IdleClock::calendarDirty=true;if(!IdleClock::calendar){PigMenu::open();menuOpen=true;}waitTouchRelease=true;}if(!down)waitTouchRelease=false;return;}
+ if(IdleClock::active){if(pressed&&!waitTouchRelease){IdleClock::forecast=false;IdleClock::active=false;waitTouchRelease=true;}if(!down)waitTouchRelease=false;return;}
  if(waitTouchRelease) {
   if(!down) waitTouchRelease=false;
   return;
@@ -69,6 +72,12 @@ void handleTouch() {
  }
  if(CardsTable::isActive()){
   if(pressed)CardsTable::touch(ux,uy);
+  return;
+ }
+ if(pressed&&((uy<16&&ux>=80&&ux<160)||(uy>=121&&ux>=170))){
+  stopTouchControl();waitTouchRelease=true;
+  if(uy>=121&&ux>=170)ClockLocation::refresh();
+  else {IdleClock::forecast=false;IdleClock::open();}
   return;
  }
  if(pressed&&ux>=0&&ux<36&&uy>=0&&uy<24) {
@@ -209,36 +218,62 @@ void drawBars() {
  }
  // Ant farm removed from the scene.
 }
+// Numeric HUD uses the compact 8-pixel font in every language. Its outline
+// fits entirely inside rows 121..134; independent of the clock's Cyrillic font.
+static void drawBottomLabel(const String& text,int x){
+ frame.setFont(nullptr);frame.setTextSize(1);frame.setTextPadding(0);
+ frame.setTextDatum(lgfx::TC_DATUM);
+ frame.setTextColor(uint16_t(0));
+ for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)
+  if(dx||dy)frame.drawString(text,x+dx,124+dy);
+ frame.setTextColor(uint16_t(0xFFFF));frame.drawString(text,x,124);
+}
 void setup(){
  Serial.begin(115200);
+ Config::loadLook();SFX::init();
  lcd.init();ScreenSettings::load();ScreenSettings::apply(lcd);
  // Reserve Wi-Fi driver / RF memory before the large drawing buffers.
  ConnectTouch::beginSaved();
  // Mount without formatting; existing files are left untouched.
  Storage::begin();
- scene.setColorDepth(16);
+ scene.setColorDepth(8);
  // The composite frame uses RGB332: halves its RAM, while scene art stays RGB565.
- topBar.setColorDepth(16); bottomBar.setColorDepth(16); frame.setColorDepth(8);
+ topBar.setColorDepth(8); bottomBar.setColorDepth(8); frame.setColorDepth(8);
  if(!topBar.createSprite(240,16)||!bottomBar.createSprite(240,14)||!frame.createSprite(240,135)||!scene.createSprite(240,105)){Serial.println("Scene allocation failed");while(true)delay(1000);}
  SceneLayers::init();Weather::init();SeasonalFx::init();Wolf::init();Avatar::init();Mood::init();XP::begin();
- IdleClock::begin();ClockLocation::begin();AntFarm::begin();
+ PigRadio::begin();PigAlarm::begin();PigNews::begin();IdleClock::begin();ClockLocation::begin();AntFarm::begin();
  Serial.println("Original pig scene ready");
 }
 void loop(){
  uint32_t now=millis();if(now-lastFrame<50){delay(1);return;}lastFrame=now;
  XP::tick();
+ SFX::setScreenOffMuted(ScreenSettings::brightness==0);
+ if(PigAlarm::ringing){PigRadio::stop();if(PigRadio::busy){delay(1);return;}}
+ PigAlarm::update();
+ SFX::update();
  handleTouch();
+ static bool radioSceneReleased=false;
+ if(PigRadio::page&&!radioSceneReleased){scene.deleteSprite();topBar.deleteSprite();bottomBar.deleteSprite();radioSceneReleased=true;}
+ if(PigRadio::page&&!PigAlarm::page){stopTouchControl();IdleClock::lastInput=now;if(PigRadio::draw(frame))frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);return;}
+ if(PigRadio::busy&&!PigAlarm::page){delay(1);return;}
+ if(radioSceneReleased&&!PigRadio::page&&!PigRadio::busy){
+  if(!scene.createSprite(240,105)||!topBar.createSprite(240,16)||!bottomBar.createSprite(240,14)){Serial.println("Scene restore after radio failed");ESP.restart();}
+  radioSceneReleased=false;PigMenu::dirty=true;
+ }
  IdleClock::update();
  ClockLocation::updateWeather();
+ if(!IdleClock::active&&!ConnectTouch::active&&!DeskTouch::active&&!CardsTable::isActive()&&!menuOpen)PigNews::update(ClockLocation::saved.name);
  ScreenSettings::updateNightBrightness(lcd,Sky::isNight());
  if(IdleClock::requested){IdleClock::requested=false;menuOpen=false;stopTouchControl();IdleClock::open();}
- if(!menuOpen&&!ConnectTouch::active&&!DeskTouch::active&&!CardsTable::isActive()&&!touchWasDown&&!IdleClock::active&&IdleClock::enabled&&now-IdleClock::lastInput>=uint32_t(IdleClock::delayMinutes)*60000){stopTouchControl();IdleClock::open();}
+ if(!IdleClock::calendar&&!menuOpen&&!ConnectTouch::active&&!DeskTouch::active&&!CardsTable::isActive()&&!touchWasDown&&!IdleClock::active&&IdleClock::enabled&&now-IdleClock::lastInput>=uint32_t(IdleClock::delayMinutes)*60000){stopTouchControl();IdleClock::open();}
  // Clock is an overlay on the original living scene, not a separate mascot screen.
  if(ScreenSettings::changed){
   stopTouchControl();
   waitTouchRelease=true; // Ignore the finger until released after rotating.
   ScreenSettings::apply(lcd,true);PigMenu::dirty=true;
  }
+ if(PigAlarm::page){stopTouchControl();PigAlarm::draw(frame);frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);return;}
+ if(IdleClock::calendar){stopTouchControl();if(IdleClock::calendarDirty){IdleClock::calendarDirty=false;IdleClock::draw(frame);frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);}return;}
  if(ConnectTouch::active){
   if(ConnectTouch::update(frame))frame.pushRotateZoom(&lcd,lcd.width()/2.0f,lcd.height()/2.0f,0,lcd.width()/240.0f,lcd.height()/135.0f);
   return;
@@ -303,32 +338,67 @@ void loop(){
  if(!IdleClock::active&&!CardsTable::isActive()){
   char date[16]="--.--.----";
   time_t nowDate=time(nullptr);
-  if(nowDate>1700000000){struct tm local;localtime_r(&nowDate,&local);strftime(date,sizeof(date),"%d.%m.%Y",&local);}
-  IdleClock::outlined(frame,date,32,126);
+  if(nowDate>1700000000){struct tm local;localtime_r(&nowDate,&local);strftime(date,sizeof(date),"%d.%m",&local);}
+  drawBottomLabel(date,29);
   String weather="-- C";
   if(LiveWeather::valid){
-   int code=LiveWeather::code;
-   const char* kind=code>=95?"ST":((code>=71&&code<=77)||code==85||code==86)?"SN":code>=51?"RN":code>=45?"FG":code>=1?"CL":"SU";
-   weather=String(LiveWeather::temperature,1)+"C "+kind;
+   weather=String(LiveWeather::temperature,1)+"C";
    if(!ClockLocation::fetchOK)weather+="*";
   }
-  IdleClock::outlined(frame,weather,205,126);
+  drawBottomLabel(weather,211);
  }
  // Transparent centred label, lower on the screen, with a thin outline.
- IdleClock::outlined(frame,String("L")+XP::getLevel()+" XP "+XP::intoLevel(),120,126);
+ drawBottomLabel(String("L")+XP::getLevel()+" XP "+XP::intoLevel(),120);
  frame.setTextDatum(lgfx::TL_DATUM);
  if(IdleClock::active){
   IdleClock::draw(frame);
-  IdleClock::outlined(frame,String(LiveWeather::enabled?"REAL ":"GAME ")+Weather::getSeasonName(),120,60);
-  IdleClock::outlined(frame,ClockLocation::saved.name.isEmpty()?String("Choose LOCATION"):ClockLocation::saved.name.substring(0,30),120,30);
-  String conditions=ClockLocation::weatherStatus;
-  if(LiveWeather::valid){
-   int code=LiveWeather::code;
-   const char* sky=code>=95?"Storm":(code>=71&&code<=77)||code==85||code==86?"Snow":code>=51?"Rain":code>=45?"Fog":code>=1?"Cloudy":"Clear";
-   conditions=String(LiveWeather::temperature,1)+" C  "+sky;
+  if(IdleClock::forecast){
+   frame.fillSprite(0x0843);
+   IdleClock::outlined(frame,PigNews::language?"ПОГОДА НА ДВА ДНЯ":"TWO-DAY OUTLOOK",120,2);
+   IdleClock::outlined(frame,ClockLocation::saved.name,120,16);
+   if(ClockLocation::forecastValid){
+    for(int i=0;i<2;i++){
+     auto& d=ClockLocation::forecastDays[i];
+     int x=5+i*118, cx=x+56;
+     frame.fillRoundRect(x,32,112,81,5,0x1927);
+     frame.drawRoundRect(x,32,112,81,5,0x3A6C);
+     frame.drawFastHLine(x+12,49,88,0x3A6C);
+     int yy=0,mm=0,dd=0;
+     sscanf(d.date.c_str(),"%d-%d-%d",&yy,&mm,&dd);
+     struct tm day={};day.tm_year=yy-1900;day.tm_mon=mm-1;day.tm_mday=dd;day.tm_hour=12;day.tm_isdst=-1;
+     mktime(&day);
+     const char* en[]={"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
+     const char* ru[]={"ВС","ПН","ВТ","СР","ЧТ","ПТ","СБ"};
+     String date=String(PigNews::language?ru[day.tm_wday]:en[day.tm_wday])+"  "+d.date.substring(8,10)+"."+d.date.substring(5,7);
+     IdleClock::outlined(frame,date,cx,36);
+     // Compact pixel-like weather glyph, kept inside its own column.
+     int ix=x+18,iy=62;
+     if(d.code<=2){
+      frame.fillCircle(ix,iy,6,0xFFE0);
+      for(int k=-1;k<=1;k+=2){frame.drawFastHLine(ix+k*10-1,iy,3,0xFFE0);frame.drawFastVLine(ix,iy+k*10-1,3,0xFFE0);}
+     }
+     if(d.code>0){
+      frame.fillCircle(ix-4,iy+2,5,0xBDF7);frame.fillCircle(ix+2,iy,7,0xBDF7);
+      frame.fillRect(ix-8,iy+2,18,6,0xBDF7);
+     }
+     if(d.code>=51){
+      bool snow=(d.code>=71&&d.code<=77)||d.code==85||d.code==86;
+      for(int k=0;k<3;k++){int px=ix-6+k*6;frame.drawLine(px,iy+11,px-1,iy+14,snow?0xFFFF:0x55DF);if(snow)frame.drawFastHLine(px-2,iy+12,3,0xFFFF);}
+     }
+     String high=(d.high>0?String("+"):String(""))+String(d.high,0);
+     IdleClock::outlined(frame,high+" C",x+73,55,2);
+     String low=(d.low>0?String("+"):String(""))+String(d.low,0);
+     IdleClock::outlined(frame,(PigNews::language?String("Ночью "):String("Night "))+low+" C",cx,83);
+     IdleClock::outlined(frame,ClockLocation::skyLabel(d.code),cx,98);
+    }
+   }else IdleClock::outlined(frame,ClockLocation::provider?"Forecast: Open-Meteo only":"Forecast unavailable",120,58);
+   IdleClock::outlined(frame,"Tap to return",120,119);
+  }else if(!IdleClock::calendar){
+   IdleClock::outlined(frame,ClockLocation::saved.name.isEmpty()?String("Choose LOCATION"):ClockLocation::saved.name,120,34);
+   if(LiveWeather::valid){
+    IdleClock::outlined(frame,String(LiveWeather::temperature,1)+" C  "+ClockLocation::skyLabel(LiveWeather::code),120,49);
+   }else IdleClock::outlined(frame,ClockLocation::weatherStatus,120,49);
   }
-  IdleClock::outlined(frame,conditions.substring(0,36),120,40);
-  IdleClock::outlined(frame,ClockLocation::weatherDetail().substring(0,39),120,50);
   frame.setTextDatum(lgfx::TL_DATUM);
  }
 

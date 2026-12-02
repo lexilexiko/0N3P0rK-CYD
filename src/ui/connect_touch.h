@@ -1,3 +1,4 @@
+#include "ui_language.h"
 #pragma once
 #include <WiFi.h>
 #include <Preferences.h>
@@ -23,10 +24,10 @@ static bool touch(int x,int y){
 static bool update(M5Canvas& c){
  if(state==0){int n=WiFi.scanComplete();if(n>=0&&status=="Scanning..."){count=n;status=n?"Select network":"No networks. RESCAN";dirty=true;}else if(n==WIFI_SCAN_FAILED&&status=="Scanning..."){status="Scan failed. RESCAN";dirty=true;}}
  if(connecting){if(WiFi.status()==WL_CONNECTED){connecting=false;Preferences p;p.begin("desk-net",false);p.putString("ssid",ssid);p.putString("key",key);p.end();status=String("IP: ")+WiFi.localIP().toString();dirty=true;}else if(millis()-started>20000){connecting=false;status="Failed. Check password / 2.4GHz";dirty=true;}}
- if(!dirty)return false;dirty=false;c.fillSprite(0x2145);c.setTextSize(1);c.setTextDatum(lgfx::TL_DATUM);c.setTextColor(0xFFE0);c.drawString("< BACK       CONNECT",4,6);c.drawLine(5,21,235,21,0xFFE0);
- if(state==3){c.setTextColor(0xEF5D);c.drawString(ssid.substring(0,32),5,32);c.drawString(status,5,52);c.drawString("Shared Wi-Fi for all modes",5,78);c.setTextColor(0xFFE0);c.drawString("SCAN / CONNECT",5,118);c.drawString("DISCONNECT",145,118);}
- if(state==0){for(int r=0;r<4&&page*4+r<count;r++){int i=page*4+r,y=24+r*20;c.fillRect(5,y,230,18,0x3A8A);c.drawString(WiFi.SSID(i).substring(0,27),9,y+5);c.drawString(WiFi.encryptionType(i)==WIFI_AUTH_OPEN?"OPEN":"LOCK",205,y+5);}if(!count)c.drawString(status,5,40);c.drawString("< PREV     NEXT >    RESCAN",5,118);}
- if(state==1){c.drawString(ssid.substring(0,32),5,25);String hidden;for(unsigned i=0;i<key.length();i++)hidden+='*';c.drawString(hidden.substring(max(0,(int)hidden.length()-35)),5,35);const char* k=keys();for(int i=0;i<(int)strlen(k);i++){int x=(i%10)*24,y=44+(i/10)*20;c.drawRect(x,y,23,19,0x3A8A);char s[2]={k[i],0};c.drawString(s,x+8,y+5);}c.drawString("SHIFT   123    SPACE  DEL    OK",2,118);}
+ if(!dirty)return false;dirty=false;if(PigNews::language)c.setFont(&fonts::efontCN_12);else c.setFont(&fonts::Font0);c.fillSprite(0x2145);c.setTextSize(1);c.setTextDatum(lgfx::TL_DATUM);c.setTextColor(0xFFE0);c.drawString(PigNews::language?"< НАЗАД       СВЯЗЬ":"< BACK       CONNECT",4,6);c.drawLine(5,21,235,21,0xFFE0);
+ if(state==3){c.setTextColor(0xEF5D);c.drawString(ssid.substring(0,32),5,32);c.drawString(UiLanguage::text(status),5,52);c.drawString(UiLanguage::text("Shared Wi-Fi for all modes"),5,78);c.setTextColor(0xFFE0);c.drawString(UiLanguage::text("SCAN / CONNECT"),5,118);c.drawString(UiLanguage::text("DISCONNECT"),145,118);}
+ if(state==0){for(int r=0;r<4&&page*4+r<count;r++){int i=page*4+r,y=24+r*20;c.fillRect(5,y,230,18,0x3A8A);c.drawString(WiFi.SSID(i).substring(0,27),9,y+5);c.drawString(WiFi.encryptionType(i)==WIFI_AUTH_OPEN?"OPEN":"LOCK",205,y+5);}if(!count)c.drawString(UiLanguage::text(status),5,40);c.drawString(UiLanguage::text("< PREV     NEXT >    RESCAN"),5,118);}
+ if(state==1){c.drawString(ssid.substring(0,32),5,25);String hidden;for(unsigned i=0;i<key.length();i++)hidden+='*';c.drawString(hidden.substring(max(0,(int)hidden.length()-35)),5,35);const char* k=keys();for(int i=0;i<(int)strlen(k);i++){int x=(i%10)*24,y=44+(i/10)*20;c.drawRect(x,y,23,19,0x3A8A);char s[2]={k[i],0};c.drawString(s,x+8,y+5);}c.drawString(UiLanguage::text("SHIFT   123    SPACE  DEL    OK"),2,118);}
  return true;
 }
 }

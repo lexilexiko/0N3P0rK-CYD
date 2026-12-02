@@ -20,6 +20,7 @@ enum class Phase : uint8_t {
     HIDDEN = 0,
     ENTER,
     FREEZE,
+    SLEEP,
     CHASE,
     SCARE,
     LEAVE
@@ -34,6 +35,7 @@ struct Actor {
     uint32_t lastStepMs;
     uint8_t legPhase;
     bool howled;
+    bool sleepyVisit;
 };
 
 static constexpr uint8_t MAX_WOLVES = 2;
@@ -66,6 +68,7 @@ static void clearActor(Actor& w) {
     w.lastStepMs = 0;
     w.legPhase = 0;
     w.howled = false;
+    w.sleepyVisit = false;
 }
 
 void init() {
@@ -78,6 +81,20 @@ void init() {
 void reset() {
     for (uint8_t i = 0; i < MAX_WOLVES; i++) clearActor(wolves[i]);
     biteEvent = false;
+}
+
+// Camera movement applies to all visitors, including the sleeping pose.
+void scroll(int16_t dx) {
+    for (auto& w : wolves) {
+        if (w.phase == Phase::HIDDEN) continue;
+        w.x += dx;
+        // Once left well behind the camera, end the visit rather than pinning
+        // the actor to an edge or teleporting it back to the player.
+        if (w.x < -100 || w.x > DISPLAY_W + 100) {
+            clearActor(w);
+            if (autoSpawn) scheduleNext(millis());
+        }
+    }
 }
 
 void setAutoSpawn(bool enabled) { autoSpawn = enabled; }
@@ -123,6 +140,7 @@ bool consumeBiteEvent() {
 static bool beginEnter(Actor& w, uint32_t now, bool preferOpposite) {
     if (w.phase != Phase::HIDDEN) return false;
     w.howled = false;
+    w.sleepyVisit = false;
     w.legPhase = 0;
     w.phaseTick = 0;
     int pigX = Avatar::getCurrentX() + 14 * PX;
@@ -139,6 +157,7 @@ static bool beginEnter(Actor& w, uint32_t now, bool preferOpposite) {
     }
     w.y = 106.0f;
     // Ambient visits get a readable wind-up; game spawns keep their timing.
+    w.sleepyVisit = autoSpawn && (esp_random() % 4u == 0);
     w.phase = autoSpawn ? Phase::ENTER : Phase::CHASE;
     w.phaseStartMs = now;
     w.lastStepMs = now;
@@ -240,7 +259,8 @@ static void updateActor(Actor& w, uint32_t now) {
     if (w.phase == Phase::HIDDEN) return;
     if (now - w.lastStepMs < 33) return;
     w.lastStepMs = now;
-    if (w.phase != Phase::ENTER && w.phase != Phase::FREEZE) w.legPhase++;
+    if (w.phase != Phase::ENTER && w.phase != Phase::FREEZE &&
+        w.phase != Phase::SLEEP) w.legPhase++;
 
     int playerFeet = Avatar::getCurrentX() + 14 * PX;
     int pigFeet = playerFeet;
@@ -272,10 +292,23 @@ static void updateActor(Actor& w, uint32_t now) {
             }
             w.y = 106.0f;
             if (elapsed >= 3000 || fabsf(dx) <= 100.0f) {
-                w.phase = Phase::FREEZE;
+                w.phase = w.sleepyVisit ? Phase::SLEEP : Phase::FREEZE;
                 w.phaseStartMs = now;
                 w.vx = 0.0f;
                 w.legPhase = 0;
+            }
+            break;
+        }
+        case Phase::SLEEP: {
+            w.vx = 0.0f;
+            w.y = 106.0f;
+            w.legPhase = 0;
+            // A peaceful visit: no target following, howl or bite.
+            if (now - w.phaseStartMs >= 20000) {
+                w.phase = Phase::LEAVE;
+                w.phaseStartMs = now;
+                w.faceRight = w.x >= DISPLAY_W / 2;
+                w.vx = w.faceRight ? LEAVE_SPEED : -LEAVE_SPEED;
             }
             break;
         }
@@ -455,7 +488,8 @@ static void drawOne(M5Canvas& canvas, const Actor& w,
     if (w.phase == Phase::HIDDEN) return;
 
     int16_t ox = (int16_t)w.x;
-    int16_t oy = (int16_t)w.y;
+    const bool asleep = w.phase == Phase::SLEEP;
+    int16_t oy = (int16_t)w.y + (asleep ? 9 : 0);
     bool right = w.faceRight;
     int leg = (w.legPhase / 2) & 1;
 
@@ -469,6 +503,7 @@ static void drawOne(M5Canvas& canvas, const Actor& w,
         }
     }
 
+    if (!asleep) {
     stampBlock(canvas, ox, oy, -8, -6 + leg, 2, 6, right, FUR);
     stampBlock(canvas, ox, oy, -7, -5 + leg, 2, 4, right, OUT);
     stampBlock(canvas, ox, oy, -5, -6 + (1 - leg), 2, 6, right, FUR2);
@@ -481,6 +516,12 @@ static void drawOne(M5Canvas& canvas, const Actor& w,
     stampBlock(canvas, ox, oy, -5, -1 + (1 - leg), 2, 1, right, OUT);
     stampBlock(canvas, ox, oy, 2, -1 + (1 - leg), 2, 1, right, OUT);
     stampBlock(canvas, ox, oy, 6, -1 + leg, 2, 1, right, OUT);
+
+    } else {
+        // Folded paws in the same palette and pixel grid.
+        stampBlock(canvas, ox, oy, -7, -4, 5, 1, right, OUT);
+        stampBlock(canvas, ox, oy, 2, -4, 6, 1, right, OUT);
+    }
 
     stampBlock(canvas, ox, oy, -7, -12, 14, 2, right, OUT);
     stampBlock(canvas, ox, oy, -8, -10, 16, 2, right, OUT);
@@ -515,8 +556,12 @@ static void drawOne(M5Canvas& canvas, const Actor& w,
 
     uint16_t eyeCol = EYE;
     if (w.phase == Phase::SCARE || w.howled) eyeCol = 0xF800;
-    stamp(canvas, ox, oy, 10, -12, right, eyeCol);
-    stamp(canvas, ox, oy, 11, -12, right, PUP);
+    if (asleep) {
+        stampBlock(canvas, ox, oy, 10, -12, 2, 1, right, OUT);
+    } else {
+        stamp(canvas, ox, oy, 10, -12, right, eyeCol);
+        stamp(canvas, ox, oy, 11, -12, right, PUP);
+    }
 
     if (w.phase == Phase::SCARE) {
         stamp(canvas, ox, oy, 14, -9, right, 0xFFFF);

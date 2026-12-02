@@ -1,4 +1,5 @@
 #include "mood.h"
+#include "../core/pig_news.h"
 #include "weather.h"
 #include "wolf.h"
 #include "../core/config.h"
@@ -22,6 +23,10 @@ uint32_t Mood::lastActivityTime = 0;
 uint32_t Mood::lastDecayMs = 0;
 int Mood::lastEffective = 70;
 
+static String newsText;
+static unsigned newsPage=0;
+static uint32_t newsAt=0;
+static uint8_t previousMode=255,previousLanguage=255;
 static Preferences s_moodPrefs;
 static char s_status[40] = "";
 static uint32_t s_statusUntil = 0;
@@ -256,6 +261,20 @@ static void loadTalkFromSd() {
 }
 
 static const char* pickMix(const char** built, int bn, TalkKind k) {
+    if (PigNews::language) {
+        static const char* ru[TK_COUNT][3] = {
+            {"Хрю! Как дела?", "Люблю яблоки", "Где мой друг?"},
+            {"Как хорошо!", "Хрю! Я рада!", "Хвостик танцует"},
+            {"Хочу кушать", "Дайте яблочко", "Пора обедать"},
+            {"Мне грустно", "Побудь со мной", "Обними меня"},
+            {"Пора поспать", "Ещё пять минут", "Хрю... сплю"},
+            {"Спасибо! Вкусно", "Ням-ням!", "Я наелась"},
+            {"Погладь ещё", "Хрю! Спасибо", "Мне приятно"},
+            {"Поиграем!", "Догоняй меня", "Прыг-скок!"},
+            {"Вот это перья!", "Хрю! Попала", "Смотрю на небо"}
+        };
+        return ru[k][random(0,3)];
+    }
     int extra = (int)s_talkN[k];
     int total = bn + extra;
     if (total < 1) return "";
@@ -294,7 +313,7 @@ void Mood::init() {
     }
     lastEffective = happiness;
     loadTalkFromSd();
-    say("hello");
+    say(PigNews::language?"Привет! Хрю!":"hello");
     maybeCureZombie();
     maybeBecomeZombie();
     updateAvatarState();
@@ -419,7 +438,7 @@ void Mood::hurt(int amount) {
     happiness -= 10 * amount;
     clampStat(happiness);
     lastEffective = happiness;
-    say("segfault");
+    say(PigNews::language?"Ой! Больно":"segfault");
     Avatar::flinch();
     Avatar::setState(AvatarState::SAD);
     maybeBecomeZombie();
@@ -514,7 +533,7 @@ void Mood::update() {
         clampStat(hunger);
         if (hunger == 0 && life > 0) {
             life -= 1;
-            say("tummy empty");
+            say(PigNews::language?"Животик пустой":"tummy empty");
             Avatar::flinch();
             maybeBecomeZombie();
         }
@@ -531,7 +550,7 @@ void Mood::update() {
     uint32_t talkMs = (uint32_t)Config::personality().talkIntervalSec * 1000u;
     if (talkMs < 2000) talkMs = 2000;
     if (talkMs > 10000) talkMs = 10000;
-    if (now - lastPhraseChange >= talkMs) {
+    if (!PigNews::mode && now - lastPhraseChange >= talkMs) {
         pickPhrase();
     }
 
@@ -553,6 +572,17 @@ void Mood::update() {
 }
 
 void Mood::draw(M5Canvas& canvas, int yOffset) {
+    if(previousMode!=PigNews::mode||previousLanguage!=PigNews::language){previousMode=PigNews::mode;previousLanguage=PigNews::language;if(!PigNews::mode)pickPhrase();newsText="";newsAt=0;newsPage=0;}
+    if(PigNews::mode){
+      if(!newsAt||millis()-newsAt>=10000){newsAt=millis();if(newsText.isEmpty()||PigNews::page(newsText,++newsPage).isEmpty()){newsText=PigNews::next();newsPage=0;}}
+      canvas.fillRoundRect(3,3+yOffset,234,44,3,0xEF5D);
+      canvas.setFont(&fonts::efontCN_12);canvas.setTextSize(1);canvas.setTextColor(0x2145);canvas.setTextDatum(TL_DATUM);
+      canvas.drawString(PigNews::language?"Новости":"NEWS",7,3+yOffset);
+      String part=PigNews::page(newsText,newsPage);int split=part.indexOf('\n');
+      canvas.drawString(split<0?part:part.substring(0,split),7,17+yOffset);
+      if(split>=0)canvas.drawString(part.substring(split+1),7,31+yOffset);
+      canvas.setFont(&fonts::Font0);return;
+    }
     if (Avatar::isTransitioning()) return;
     {
         uint32_t talkMs = (uint32_t)Config::personality().talkIntervalSec * 1000u;
@@ -566,8 +596,9 @@ void Mood::draw(M5Canvas& canvas, int yOffset) {
     const char* ph = getCurrentPhrase();
     if (!ph || !ph[0]) return;
 
+    if(PigNews::language)canvas.setFont(&fonts::efontCN_12);else canvas.setFont(&fonts::Font0);
     int chars = (int)strlen(ph);
-    int bubbleW = chars * 6 + 12;
+    int bubbleW = canvas.textWidth(ph) + 12;
     if (bubbleW < 44) bubbleW = 44;
     if (bubbleW > 168) bubbleW = 168;
     int bubbleH = 16;
@@ -591,9 +622,12 @@ void Mood::draw(M5Canvas& canvas, int yOffset) {
     canvas.fillTriangle(bubbleX + 12, bubbleY + bubbleH,
                         bubbleX + 20, bubbleY + bubbleH,
                         bubbleX + 16, bubbleY + bubbleH + 5, fg);
-    canvas.setFont(&fonts::Font0);
+    if(PigNews::language)canvas.setFont(&fonts::efontCN_12);else canvas.setFont(&fonts::Font0);
     canvas.setTextColor(bg);
     canvas.setTextSize(1);
     canvas.setTextDatum(TL_DATUM);
-    canvas.drawString(ph, bubbleX + 6, bubbleY + 4);
+    canvas.setClipRect(bubbleX+3,bubbleY, bubbleW-6,bubbleH);
+    canvas.drawString(ph, bubbleX + 6, bubbleY + 2);
+    canvas.clearClipRect();
+    canvas.setFont(&fonts::Font0);
 }
